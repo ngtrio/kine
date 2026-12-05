@@ -1,0 +1,47 @@
+[meta]
+id = "hdsky"
+name = "HDSky"
+engine = "nexusphp"
+default_domain = "https://hdsky.me"
+
+[search]
+path = "torrents.php"
+keyword_param = "search"
+area_param = "search_area"
+imdb_area = "4"
+title_area = "0"
+include_dead_param = "incldead"
+include_dead_value = "0"
+category_prefix = "cat"
+
+[categories]
+movie = ["401", "404"]
+tv = ["402", "403"]
+
+[selectors]
+row = "table.torrents > tbody > tr:not(:first-child)"
+title = "table.torrentname a[href*='details.php'] b, table.torrentname a[href*='details.php']"
+subtitle = "table.torrentname td.embedded"
+details_link = "table.torrentname a[href*='details.php']"
+download_link = "a[href*='download.php']"
+imdb_link = "a[href*='imdb.com/title/tt']"
+size = "td.rowfollow:nth-child(5)"
+seeders = "td.rowfollow:nth-child(6)"
+leechers = "td.rowfollow:nth-child(7)"
+pubdate = "td.rowfollow:nth-child(4) span[title]"
+
+[promo]
+free = "img.pro_free"
+two_x_free = "img.pro_free2up"
+half = "img.pro_50pctdown"
+two_x = "img.pro_2up"
+hr = "img.hitandrun, .hitandrun, img[title*='H&R']"
+
+[rss]
+path = "torrentrss.php"
+default_query = "rows=50&islink=1"
+
+[user_stats]
+usercp_path = "usercp.php"
+passkey_regex = "passkey=([a-fA-F0-9]{32})"
+userdetails_path = "userdetails.php"

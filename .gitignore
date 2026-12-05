@@ -1,0 +1,13 @@
+/target
+Cargo.lock.bak
+.env
+.env.*
+/kine.toml
+/data
+*.db
+*.db-shm
+*.db-wal
+web/node_modules
+web/dist
+web/.vite
+.DS_Store
