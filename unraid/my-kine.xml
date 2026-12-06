@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>kine</Name>
+  <Repository>ghcr.io/ngtrio/kine:latest</Repository>
+  <Registry>https://github.com/ngtrio/kine/pkgs/container/kine</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/ngtrio/kine/issues</Support>
+  <Project>https://github.com/ngtrio/kine</Project>
+  <Overview>Kine 是一款轻量级 Rust 私人 PT 影视自动化工具（单容器常驻内存 &lt;50MB）。支持 M-Team API v2 与 NexusPHP TOML 多站聚合选种、硬过滤与加权打分拆解、TMDB 剧集追更、Transmission 联动、同盘零拷贝硬链接整理、Emby 局部刷新及内置 CookieCloud 服务端。&#xD;
+&#xD;
+重要提示：为实现零占用同盘硬链接，请将「共享下载与媒体根目录 (/data)」与 Transmission 容器挂载在同一个 Unraid Share 根目录（例如均为 /mnt/user/data -&gt; /data），并将 Kine 配置目录 (/config) 放在缓存盘 appdata。</Overview>
+  <Category>MediaApp:Video Downloaders: Tools:</Category>
+  <WebUI>http://[IP]:[PORT:17620]</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/ngtrio/kine/main/unraid/my-kine.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/ngtrio/kine/main/unraid/kine-icon.png</Icon>
+  <ExtraParams>--user 99:100</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="WebUI 端口" Target="17620" Default="17620" Mode="tcp" Description="Kine Web 控制台与内置 CookieCloud HTTP 端口" Type="Port" Display="always" Required="true" Mask="false">17620</Config>
+  <Config Name="配置与数据库目录 (/config)" Target="/config" Default="/mnt/user/appdata/kine" Mode="rw" Description="存放 kine.db (SQLite)、.secret 静态加密主密钥及自定义站点模板 sites/*.toml（建议放在缓存盘 appdata）" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/kine</Config>
+  <Config Name="共享下载与媒体根目录 (/data)" Target="/data" Default="/mnt/user/data" Mode="rw" Description="下载目录与 Emby 媒体库的统一共享根（必须与 Transmission 容器挂在同一 Unraid Share 下，否则无法同盘硬链接）" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/data</Config>
+  <Config Name="时区 (TZ)" Target="TZ" Default="Asia/Shanghai" Mode="" Description="容器时区，影响定时巡检与日志时间显示" Type="Variable" Display="always" Required="false" Mask="false">Asia/Shanghai</Config>
+</Container>

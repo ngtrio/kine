@@ -29,17 +29,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=rust-builder /usr/local/bin/kine /app/kine
-COPY --from=web-builder /web/dist /app/ui
-COPY sites/ /app/builtin-sites/
+COPY --from=web-builder /web/dist /app/web/dist
+COPY sites/ /app/sites/
 RUN chmod -R a+rX /app
 
-# Bind 0.0.0.0 inside container so Docker bridge / Unraid port mappings work out of the box
-# (Host exposure is controlled by Docker port publish, e.g. 127.0.0.1:17620:17620)
+# Bind 0.0.0.0 inside container for Docker bridge / Unraid; store app state in /config
 ENV KINE_LISTEN_ADDR=0.0.0.0:17620 \
-    KINE_DATA_DIR=/data \
-    KINE_UI_DIR=/app/ui \
-    KINE_BUILTIN_SITES_DIR=/app/builtin-sites
+    KINE_CONFIG_DIR=/config
 
-VOLUME ["/data"]
 EXPOSE 17620
 ENTRYPOINT ["/app/kine"]

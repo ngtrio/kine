@@ -80,14 +80,14 @@ async fn main() -> Result<()> {
             tracing::info!(
                 path = %path.display(),
                 listen_addr = %loaded.config.listen_addr,
-                data_dir = %loaded.config.data_dir.display(),
+                config_dir = %loaded.config.config_dir.display(),
                 "Loaded Kine startup configuration from TOML file"
             );
         }
         None => {
             tracing::info!(
                 listen_addr = %loaded.config.listen_addr,
-                data_dir = %loaded.config.data_dir.display(),
+                config_dir = %loaded.config.config_dir.display(),
                 "No kine.toml found; using environment variables and built-in defaults"
             );
         }

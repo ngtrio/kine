@@ -1,28 +1,26 @@
 services:
   kine:
-    build: .
+    image: ghcr.io/ngtrio/kine:latest
+    # Uncomment below to build locally instead of pulling from GHCR
+    # build: .
     container_name: kine
     restart: unless-stopped
+    # Unraid standard user (nobody:users); adjust or comment out for other Linux hosts
+    # user: "99:100"
     ports:
-      # Loopback-only on the host by default so Kine is not exposed on all interfaces
-      - "127.0.0.1:17620:17620"
+      # Change to "127.0.0.1:17620:17620" if exposing only through a local reverse proxy
+      - "17620:17620"
     environment:
       TZ: Asia/Shanghai
-      KINE_DATA_DIR: /data/kine
-      # In Docker bridge mode, set KINE_LISTEN_ADDR to 0.0.0.0:17620 (or use `network_mode: host`)
-      # so host port forwarding `127.0.0.1:17620:17620` can reach the container.
-      # KINE_LISTEN_ADDR: 0.0.0.0:17620
-      # Optional: explicitly point to a TOML startup config file (otherwise auto-discovers /data/kine/kine.toml)
-      # KINE_CONFIG: /data/kine/kine.toml
-      # Optional: override individual settings via KINE_* env vars (higher precedence than kine.toml)
-      # KINE_SECRET: ""
-      # KINE_ADMIN_USER: admin
-      # KINE_ADMIN_PASSWORD: change-me-strong-password
-      # KINE_COOKIE_SECURE: "false"
     volumes:
-      # Mount downloads (/data/downloads), media (/data/media/{Movies,TV}), and Kine state (/data/kine)
-      # under ONE shared host filesystem root so hardlinks are instant and zero extra disk space is used.
-      # Mount the same host root into Transmission (e.g. ./data:/data) for matching paths.
+      # App state: kine.db (SQLite), .secret, custom sites/*.toml (Unraid: /mnt/user/appdata/kine:/config)
+      - ./config:/config
+      # Unified downloads & media root for zero-copy hardlinks; must match Transmission (Unraid: /mnt/user/data:/data)
       - ./data:/data
-      # Optional: mount a host kine.toml directly (read-only)
-      # - ./kine.toml:/data/kine/kine.toml:ro
+    # Optional: join an existing custom Docker bridge network (Transmission / Emby / reverse proxy)
+    # networks:
+    #   - media-net
+
+# networks:
+#   media-net:
+#     external: true

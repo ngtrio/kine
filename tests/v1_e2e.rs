@@ -37,15 +37,15 @@ fn builtin_sites_dir() -> PathBuf {
 }
 
 fn test_config(tmp: &TempDir) -> AppConfig {
-    let data_dir = tmp.path().join("data");
+    let config_dir = tmp.path().join("config");
     let ui_dir = tmp.path().join("ui");
-    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::create_dir_all(&config_dir).unwrap();
     std::fs::create_dir_all(&ui_dir).unwrap();
     std::fs::write(ui_dir.join("index.html"), "<html><body>KINE_V1</body></html>").unwrap();
 
     AppConfig {
         listen_addr: "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
-        data_dir,
+        config_dir,
         ui_dir,
         builtin_sites_dir: builtin_sites_dir(),
         master_secret: "v1-e2e-master-secret-key-32-bytes".to_string(),

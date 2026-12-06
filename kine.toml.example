@@ -3,7 +3,7 @@
 # 配置文件查找顺序：
 #   1. 命令行参数 `-c <路径>` / `--config <路径>` / `--config=<路径>`（显式指定且不存在时报错）
 #   2. 环境变量 `KINE_CONFIG`（显式指定且不存在时报错）
-#   3. 自动发现：当前目录 `./kine.toml` -> `{KINE_DATA_DIR 或 ./data}/kine.toml`
+#   3. 自动发现：当前目录 `./kine.toml` -> `{KINE_CONFIG_DIR 或 ./config}/kine.toml`
 #
 # 配置优先级（高 -> 低）：
 #   `KINE_*` 环境变量 > `kine.toml` 配置项 > 内置默认值
@@ -13,18 +13,18 @@
 # 如需在 Docker 桥接网络或局域网内访问，可改为 "0.0.0.0:17620"）
 listen_addr = "127.0.0.1:17620"
 
-# 数据目录：存放 SQLite 数据库（kine.db）、外部自定义站点模板（sites/*.toml）及自动生成的 .secret
-data_dir = "./data"
+# 配置与状态目录：存放 SQLite 数据库（kine.db）、外部自定义站点模板（sites/*.toml）及自动生成的 .secret
+config_dir = "./config"
 
-# 前端静态构建产物目录（Docker 镜像中默认 /app/ui）
+# 前端静态构建产物目录（默认 ./web/dist）
 ui_dir = "./web/dist"
 
-# 内置 NexusPHP 站点 TOML 模板目录（Docker 镜像中默认 /app/builtin-sites）
+# 内置 NexusPHP 站点 TOML 模板目录（默认 ./sites）
 builtin_sites_dir = "./sites"
 
 [security]
 # AES-256-GCM 静态加密主密钥（建议 32 字节十六进制字符串）。
-# 留空或注释掉时，首次启动会自动生成随机密钥并写入 `{data_dir}/.secret`（权限 0600）。
+# 留空或注释掉时，首次启动会自动生成随机密钥并写入 `{config_dir}/.secret`（权限 0600）。
 # secret = ""
 
 # 是否为管理员登录 Cookie 设置 Secure 属性（仅通过 HTTPS 反向代理访问时设为 true）

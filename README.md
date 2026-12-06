@@ -28,7 +28,7 @@
 
 ## 内置站点模板
 
-除原生支持的 **M-Team（API v2）** 外，`sites/` 目录内置以下 NexusPHP 声明式模板（也可在 `{KINE_DATA_DIR}/sites/*.toml` 覆盖或扩展，页面一键热重载）：
+除原生支持的 **M-Team（API v2）** 外，`sites/` 目录内置以下 NexusPHP 声明式模板（也可在 `{KINE_CONFIG_DIR}/sites/*.toml` 覆盖或扩展，页面一键热重载）：
 
 `audiences` · `chdbits` · `hdchina` · `hdhome` · `hdsky` · `ourbits` · `pterclub` · `springsunday`
 
@@ -57,10 +57,6 @@ services:
       - "17620:17620"
     environment:
       TZ: Asia/Shanghai
-      KINE_DATA_DIR: /config               # SQLite 与加密凭据建议放在 SSD / 缓存盘
-      KINE_COOKIE_SECURE: "false"          # 仅通过 HTTPS 反代访问时设为 true
-      # KINE_ADMIN_USER: admin
-      # KINE_ADMIN_PASSWORD: ""            # 留空则首次打开 Web UI 走初始化向导
     volumes:
       - /mnt/user/appdata/kine:/config     # kine.db、.secret、自定义 sites/*.toml
       - /mnt/user/data:/data               # 与 Transmission 保持一致的下载 + 媒体共享根目录
@@ -77,9 +73,9 @@ services:
 | 环境变量 | 说明 | 容器默认值 |
 | :--- | :--- | :--- |
 | `KINE_LISTEN_ADDR` | HTTP 监听地址 | `0.0.0.0:17620`（裸机默认 `127.0.0.1:17620`） |
-| `KINE_DATA_DIR` | SQLite、`.secret` 及自定义站点模板目录 | `/data` |
+| `KINE_CONFIG_DIR` | SQLite、`.secret` 及自定义站点模板目录 | `/config`（裸机默认 `./config`） |
 | `KINE_CONFIG` | 显式指定 `kine.toml` 路径（未设时自动发现） | 自动发现 |
-| `KINE_SECRET` | 32 字节十六进制静态加密主密钥（留空自动生成） | 自动生成至 `{data_dir}/.secret` |
+| `KINE_SECRET` | 32 字节十六进制静态加密主密钥（留空自动生成） | 自动生成至 `{config_dir}/.secret` |
 | `KINE_COOKIE_SECURE` | 登录 Cookie `Secure` 属性（HTTPS 反代时设为 `true`） | `false` |
 | `KINE_ADMIN_USER` | 首次启动自动创建的管理员用户名 | `admin` |
 | `KINE_ADMIN_PASSWORD` | 首次启动自动创建的管理员密码（留空走网页向导） | 空 |

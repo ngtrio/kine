@@ -12,9 +12,9 @@ use kine::api::build_router;
 use kine::config::AppConfig;
 
 fn test_config(tmp: &TempDir, with_ui: bool) -> AppConfig {
-    let data_dir = tmp.path().join("data");
+    let config_dir = tmp.path().join("config");
     let ui_dir = tmp.path().join("ui");
-    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::create_dir_all(&config_dir).unwrap();
     if with_ui {
         std::fs::create_dir_all(&ui_dir).unwrap();
         std::fs::write(
@@ -26,7 +26,7 @@ fn test_config(tmp: &TempDir, with_ui: bool) -> AppConfig {
 
     AppConfig {
         listen_addr: "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
-        data_dir,
+        config_dir,
         ui_dir,
         builtin_sites_dir: tmp.path().join("sites"),
         master_secret: "integration-test-master-secret".to_string(),

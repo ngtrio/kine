@@ -9,7 +9,7 @@ use rand::rngs::OsRng;
 use serde::Deserialize;
 
 const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:17620";
-const DEFAULT_DATA_DIR: &str = "./data";
+const DEFAULT_CONFIG_DIR: &str = "./config";
 const DEFAULT_UI_DIR: &str = "./web/dist";
 const DEFAULT_BUILTIN_SITES_DIR: &str = "./sites";
 const DEFAULT_ADMIN_USER: &str = "admin";
@@ -28,7 +28,7 @@ struct ConfigFile {
 #[serde(default, deny_unknown_fields)]
 struct ServerFileConfig {
     listen_addr: Option<String>,
-    data_dir: Option<String>,
+    config_dir: Option<String>,
     ui_dir: Option<String>,
     builtin_sites_dir: Option<String>,
 }
@@ -59,7 +59,7 @@ pub struct LoadedConfig {
 #[derive(Clone)]
 pub struct AppConfig {
     pub listen_addr: SocketAddr,
-    pub data_dir: PathBuf,
+    pub config_dir: PathBuf,
     pub ui_dir: PathBuf,
     pub builtin_sites_dir: PathBuf,
     pub master_secret: String,
@@ -72,7 +72,7 @@ impl fmt::Debug for AppConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AppConfig")
             .field("listen_addr", &self.listen_addr)
-            .field("data_dir", &self.data_dir)
+            .field("config_dir", &self.config_dir)
             .field("ui_dir", &self.ui_dir)
             .field("builtin_sites_dir", &self.builtin_sites_dir)
             .field("master_secret", &"[REDACTED]")
@@ -103,11 +103,11 @@ impl AppConfig {
     }
 
     pub fn db_path(&self) -> PathBuf {
-        self.data_dir.join("kine.db")
+        self.config_dir.join("kine.db")
     }
 
     pub fn custom_sites_dir(&self) -> PathBuf {
-        self.data_dir.join("sites")
+        self.config_dir.join("sites")
     }
 }
 
@@ -128,7 +128,7 @@ where
     // 1. Resolve config file path according to precedence:
     //    (1) CLI --config/-c  (explicit: error if missing)
     //    (2) KINE_CONFIG env  (explicit: error if missing)
-    //    (3) Auto-discover ./kine.toml, then {KINE_DATA_DIR or ./data}/kine.toml
+    //    (3) Auto-discover ./kine.toml, then {KINE_CONFIG_DIR or ./config}/kine.toml
     let (config_file, parsed_toml) = match cli_config_path {
         Some(path) => {
             if path.as_os_str().is_empty() {
@@ -144,7 +144,8 @@ where
                 (Some(path), parsed)
             }
             None => {
-                let discovered = discover_config_file(cwd, non_empty_env("KINE_DATA_DIR").as_deref());
+                let discovered =
+                    discover_config_file(cwd, non_empty_env("KINE_CONFIG_DIR").as_deref());
                 match discovered {
                     Some(path) => {
                         let parsed = read_config_file(&path)?;
@@ -164,10 +165,10 @@ where
         .parse()
         .with_context(|| format!("invalid listen_addr '{listen_raw}'"))?;
 
-    let data_dir = PathBuf::from(
-        non_empty_env("KINE_DATA_DIR")
-            .or_else(|| non_empty_opt(&parsed_toml.server.data_dir))
-            .unwrap_or_else(|| DEFAULT_DATA_DIR.to_string()),
+    let config_dir = PathBuf::from(
+        non_empty_env("KINE_CONFIG_DIR")
+            .or_else(|| non_empty_opt(&parsed_toml.server.config_dir))
+            .unwrap_or_else(|| DEFAULT_CONFIG_DIR.to_string()),
     );
 
     let ui_dir = PathBuf::from(
@@ -182,14 +183,14 @@ where
             .unwrap_or_else(|| DEFAULT_BUILTIN_SITES_DIR.to_string()),
     );
 
-    fs::create_dir_all(&data_dir)
-        .with_context(|| format!("failed to create data dir {}", data_dir.display()))?;
+    fs::create_dir_all(&config_dir)
+        .with_context(|| format!("failed to create config dir {}", config_dir.display()))?;
 
     let master_secret = match non_empty_env("KINE_SECRET")
         .or_else(|| non_empty_opt(&parsed_toml.security.secret))
     {
         Some(secret) => secret,
-        None => load_or_generate_secret(&data_dir)?,
+        None => load_or_generate_secret(&config_dir)?,
     };
 
     let initial_admin_user = non_empty_env("KINE_ADMIN_USER")
@@ -200,15 +201,18 @@ where
         .or_else(|| non_empty_opt(&parsed_toml.admin.password));
 
     let cookie_secure = match non_empty_env("KINE_COOKIE_SECURE") {
-        Some(raw) => parse_env_bool(&raw)
-            .with_context(|| format!("invalid KINE_COOKIE_SECURE value '{raw}' (expected true/false/1/0/yes/no)"))?,
+        Some(raw) => parse_env_bool(&raw).with_context(|| {
+            format!(
+                "invalid KINE_COOKIE_SECURE value '{raw}' (expected true/false/1/0/yes/no)"
+            )
+        })?,
         None => parsed_toml.security.cookie_secure.unwrap_or(false),
     };
 
     Ok(LoadedConfig {
         config: AppConfig {
             listen_addr,
-            data_dir,
+            config_dir,
             ui_dir,
             builtin_sites_dir,
             master_secret,
@@ -220,18 +224,18 @@ where
     })
 }
 
-fn discover_config_file(cwd: &Path, env_data_dir: Option<&str>) -> Option<PathBuf> {
+fn discover_config_file(cwd: &Path, env_config_dir: Option<&str>) -> Option<PathBuf> {
     let cwd_candidate = cwd.join(DEFAULT_CONFIG_FILENAME);
     if cwd_candidate.is_file() {
         return Some(cwd_candidate);
     }
 
-    let data_candidate = match env_data_dir {
+    let config_candidate = match env_config_dir {
         Some(dir) => PathBuf::from(dir).join(DEFAULT_CONFIG_FILENAME),
-        None => cwd.join("data").join(DEFAULT_CONFIG_FILENAME),
+        None => cwd.join("config").join(DEFAULT_CONFIG_FILENAME),
     };
-    if data_candidate.is_file() {
-        return Some(data_candidate);
+    if config_candidate.is_file() {
+        return Some(config_candidate);
     }
 
     None
@@ -262,8 +266,8 @@ fn parse_env_bool(raw: &str) -> Result<bool> {
     }
 }
 
-fn load_or_generate_secret(data_dir: &Path) -> Result<String> {
-    let secret_path = data_dir.join(".secret");
+fn load_or_generate_secret(config_dir: &Path) -> Result<String> {
+    let secret_path = config_dir.join(".secret");
     if secret_path.exists() {
         let content = fs::read_to_string(&secret_path)
             .with_context(|| format!("failed to read {}", secret_path.display()))?;
@@ -309,7 +313,7 @@ mod tests {
     #[test]
     fn loads_full_toml_file_via_explicit_cli_path() {
         let tmp = tempfile::tempdir().unwrap();
-        let data_dir = tmp.path().join("custom-data");
+        let config_dir = tmp.path().join("custom-config");
         let cfg_path = tmp.path().join("kine.toml");
 
         fs::write(
@@ -318,7 +322,7 @@ mod tests {
                 r#"
 [server]
 listen_addr = "127.0.0.1:9090"
-data_dir = "{}"
+config_dir = "{}"
 ui_dir = "/opt/kine/ui"
 builtin_sites_dir = "/opt/kine/sites"
 
@@ -330,7 +334,7 @@ cookie_secure = true
 username = "owner"
 password = "toml-admin-password"
 "#,
-                data_dir.display()
+                config_dir.display()
             ),
         )
         .unwrap();
@@ -338,7 +342,7 @@ password = "toml-admin-password"
         let loaded = load_from_env_map(Some(cfg_path.clone()), tmp.path(), env_from(&[])).unwrap();
         assert_eq!(loaded.config_file.as_deref(), Some(cfg_path.as_path()));
         assert_eq!(loaded.config.listen_addr, "127.0.0.1:9090".parse().unwrap());
-        assert_eq!(loaded.config.data_dir, data_dir);
+        assert_eq!(loaded.config.config_dir, config_dir);
         assert_eq!(loaded.config.ui_dir, PathBuf::from("/opt/kine/ui"));
         assert_eq!(
             loaded.config.builtin_sites_dir,
@@ -361,7 +365,7 @@ password = "toml-admin-password"
     #[test]
     fn loads_partial_toml_and_auto_generates_secret() {
         let tmp = tempfile::tempdir().unwrap();
-        let data_dir = tmp.path().join("state");
+        let config_dir = tmp.path().join("state");
         let cfg_path = tmp.path().join("partial.toml");
 
         fs::write(
@@ -369,17 +373,17 @@ password = "toml-admin-password"
             format!(
                 r#"
 [server]
-data_dir = "{}"
+config_dir = "{}"
 listen_addr = "127.0.0.1:8088"
 "#,
-                data_dir.display()
+                config_dir.display()
             ),
         )
         .unwrap();
 
         let loaded = load_from_env_map(Some(cfg_path), tmp.path(), env_from(&[])).unwrap();
         assert_eq!(loaded.config.listen_addr, "127.0.0.1:8088".parse().unwrap());
-        assert_eq!(loaded.config.data_dir, data_dir);
+        assert_eq!(loaded.config.config_dir, config_dir);
         assert_eq!(loaded.config.ui_dir, PathBuf::from(DEFAULT_UI_DIR));
         assert_eq!(
             loaded.config.builtin_sites_dir,
@@ -389,7 +393,7 @@ listen_addr = "127.0.0.1:8088"
         assert_eq!(loaded.config.initial_admin_password, None);
         assert!(!loaded.config.cookie_secure);
         assert_eq!(loaded.config.master_secret.len(), 64);
-        assert!(data_dir.join(".secret").is_file());
+        assert!(config_dir.join(".secret").is_file());
 
         // Subsequent load reuses the persisted `.secret`
         let loaded2 = load_from_env_map(
@@ -404,8 +408,8 @@ listen_addr = "127.0.0.1:8088"
     #[test]
     fn env_vars_override_toml_values_including_bool_and_secrets() {
         let tmp = tempfile::tempdir().unwrap();
-        let toml_data = tmp.path().join("toml-data");
-        let env_data = tmp.path().join("env-data");
+        let toml_config = tmp.path().join("toml-config");
+        let env_config = tmp.path().join("env-config");
         let cfg_path = tmp.path().join("kine.toml");
 
         fs::write(
@@ -414,7 +418,7 @@ listen_addr = "127.0.0.1:8088"
                 r#"
 [server]
 listen_addr = "127.0.0.1:8081"
-data_dir = "{}"
+config_dir = "{}"
 ui_dir = "/toml/ui"
 builtin_sites_dir = "/toml/sites"
 
@@ -426,12 +430,12 @@ cookie_secure = true
 username = "toml-user"
 password = "toml-password"
 "#,
-                toml_data.display()
+                toml_config.display()
             ),
         )
         .unwrap();
 
-        let env_data_str = env_data.to_string_lossy().to_string();
+        let env_config_str = env_config.to_string_lossy().to_string();
         let cfg_str = cfg_path.to_string_lossy().to_string();
         let loaded = load_from_env_map(
             None,
@@ -439,7 +443,7 @@ password = "toml-password"
             env_from(&[
                 ("KINE_CONFIG", cfg_str.as_str()),
                 ("KINE_LISTEN_ADDR", "0.0.0.0:18080"),
-                ("KINE_DATA_DIR", env_data_str.as_str()),
+                ("KINE_CONFIG_DIR", env_config_str.as_str()),
                 ("KINE_UI_DIR", "/env/ui"),
                 ("KINE_BUILTIN_SITES_DIR", "/env/sites"),
                 ("KINE_SECRET", "env-secret"),
@@ -452,7 +456,7 @@ password = "toml-password"
 
         assert_eq!(loaded.config_file.as_deref(), Some(cfg_path.as_path()));
         assert_eq!(loaded.config.listen_addr, "0.0.0.0:18080".parse().unwrap());
-        assert_eq!(loaded.config.data_dir, env_data);
+        assert_eq!(loaded.config.config_dir, env_config);
         assert_eq!(loaded.config.ui_dir, PathBuf::from("/env/ui"));
         assert_eq!(loaded.config.builtin_sites_dir, PathBuf::from("/env/sites"));
         assert_eq!(loaded.config.master_secret, "env-secret");
@@ -465,40 +469,40 @@ password = "toml-password"
     }
 
     #[test]
-    fn auto_discovers_cwd_then_data_dir_kine_toml() {
+    fn auto_discovers_cwd_then_config_dir_kine_toml() {
         let tmp = tempfile::tempdir().unwrap();
-        let data_dir = tmp.path().join("custom-data");
-        fs::create_dir_all(&data_dir).unwrap();
+        let config_dir = tmp.path().join("custom-config");
+        fs::create_dir_all(&config_dir).unwrap();
 
-        let data_cfg = data_dir.join("kine.toml");
+        let dir_cfg = config_dir.join("kine.toml");
         fs::write(
-            &data_cfg,
+            &dir_cfg,
             format!(
-                "[server]\nlisten_addr = \"127.0.0.1:7001\"\ndata_dir = \"{}\"\n",
-                data_dir.display()
+                "[server]\nlisten_addr = \"127.0.0.1:7001\"\nconfig_dir = \"{}\"\n",
+                config_dir.display()
             ),
         )
         .unwrap();
 
-        // Only {KINE_DATA_DIR}/kine.toml exists -> auto-discovered
-        let data_dir_str = data_dir.to_string_lossy().to_string();
+        // Only {KINE_CONFIG_DIR}/kine.toml exists -> auto-discovered
+        let config_dir_str = config_dir.to_string_lossy().to_string();
         let loaded = load_from_env_map(
             None,
             tmp.path(),
-            env_from(&[("KINE_DATA_DIR", data_dir_str.as_str())]),
+            env_from(&[("KINE_CONFIG_DIR", config_dir_str.as_str())]),
         )
         .unwrap();
-        assert_eq!(loaded.config_file.as_deref(), Some(data_cfg.as_path()));
+        assert_eq!(loaded.config_file.as_deref(), Some(dir_cfg.as_path()));
         assert_eq!(loaded.config.listen_addr, "127.0.0.1:7001".parse().unwrap());
 
-        // Add ./kine.toml -> takes precedence over {KINE_DATA_DIR}/kine.toml
+        // Add ./kine.toml -> takes precedence over {KINE_CONFIG_DIR}/kine.toml
         let cwd_cfg = tmp.path().join("kine.toml");
         fs::write(&cwd_cfg, "[server]\nlisten_addr = \"127.0.0.1:7002\"\n").unwrap();
 
         let loaded2 = load_from_env_map(
             None,
             tmp.path(),
-            env_from(&[("KINE_DATA_DIR", data_dir_str.as_str())]),
+            env_from(&[("KINE_CONFIG_DIR", config_dir_str.as_str())]),
         )
         .unwrap();
         assert_eq!(loaded2.config_file.as_deref(), Some(cwd_cfg.as_path()));
@@ -508,13 +512,13 @@ password = "toml-password"
     #[test]
     fn proceeds_cleanly_when_no_config_file_exists() {
         let tmp = tempfile::tempdir().unwrap();
-        let data_dir = tmp.path().join("fresh-data");
-        let data_dir_str = data_dir.to_string_lossy().to_string();
+        let config_dir = tmp.path().join("fresh-config");
+        let config_dir_str = config_dir.to_string_lossy().to_string();
 
         let loaded = load_from_env_map(
             None,
             tmp.path(),
-            env_from(&[("KINE_DATA_DIR", data_dir_str.as_str())]),
+            env_from(&[("KINE_CONFIG_DIR", config_dir_str.as_str())]),
         )
         .unwrap();
         assert!(loaded.config_file.is_none());
@@ -522,7 +526,7 @@ password = "toml-password"
             loaded.config.listen_addr,
             "127.0.0.1:17620".parse().unwrap()
         );
-        assert_eq!(loaded.config.data_dir, data_dir);
+        assert_eq!(loaded.config.config_dir, config_dir);
     }
 
     #[test]
@@ -564,22 +568,22 @@ password = "toml-password"
     }
 
     #[test]
-    fn auto_discovers_default_data_subdir_kine_toml_and_validates_example_file() {
+    fn auto_discovers_default_config_subdir_kine_toml_and_validates_example_file() {
         let tmp = tempfile::tempdir().unwrap();
-        let default_data = tmp.path().join("data");
-        fs::create_dir_all(&default_data).unwrap();
-        let data_cfg = default_data.join("kine.toml");
+        let default_config = tmp.path().join("config");
+        fs::create_dir_all(&default_config).unwrap();
+        let dir_cfg = default_config.join("kine.toml");
         fs::write(
-            &data_cfg,
+            &dir_cfg,
             format!(
-                "[server]\nlisten_addr = \"127.0.0.1:17621\"\ndata_dir = \"{}\"\n",
-                default_data.display()
+                "[server]\nlisten_addr = \"127.0.0.1:17621\"\nconfig_dir = \"{}\"\n",
+                default_config.display()
             ),
         )
         .unwrap();
 
         let loaded = load_from_env_map(None, tmp.path(), env_from(&[])).unwrap();
-        assert_eq!(loaded.config_file.as_deref(), Some(data_cfg.as_path()));
+        assert_eq!(loaded.config_file.as_deref(), Some(dir_cfg.as_path()));
         assert_eq!(
             loaded.config.listen_addr,
             "127.0.0.1:17621".parse().unwrap()
@@ -587,12 +591,12 @@ password = "toml-password"
 
         // Verify shipped kine.toml.example parses cleanly and uses 127.0.0.1:17620
         let example_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("kine.toml.example");
-        let isolated_data = tmp.path().join("example-data");
-        let isolated_str = isolated_data.to_string_lossy().to_string();
+        let isolated_config = tmp.path().join("example-config");
+        let isolated_str = isolated_config.to_string_lossy().to_string();
         let ex_loaded = load_from_env_map(
             Some(example_path),
             tmp.path(),
-            env_from(&[("KINE_DATA_DIR", isolated_str.as_str())]),
+            env_from(&[("KINE_CONFIG_DIR", isolated_str.as_str())]),
         )
         .unwrap();
         assert_eq!(
