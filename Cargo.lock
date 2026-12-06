@@ -1275,6 +1275,7 @@ dependencies = [
  "base64 0.22.1",
  "cbc",
  "chrono",
+ "flate2",
  "governor",
  "hex",
  "http-body-util",

@@ -47,6 +47,7 @@ md-5 = "0.10"
 sha2 = "0.10"
 hex = "0.4"
 base64 = "0.22"
+flate2 = "1"
 rand = "0.8"
 
 # Error handling & observability

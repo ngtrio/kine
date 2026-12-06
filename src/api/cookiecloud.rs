@@ -1,12 +1,17 @@
 use std::collections::HashMap;
+use std::io::Read;
 use std::time::Duration;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::{HeaderMap, header};
 use axum::routing::{get, post};
+use flate2::read::GzDecoder;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tower_http::cors::CorsLayer;
 
 use crate::AppState;
 use crate::crypto::{CookieCloudPayload, decrypt_cookiecloud};
@@ -16,26 +21,78 @@ use crate::indexer::cookiecloud::{
 };
 use crate::indexer::registry::{SiteConfig, build_nexusphp_engine};
 
+const MAX_COOKIECLOUD_BODY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_COOKIECLOUD_DECOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
+
 #[derive(Debug, Deserialize)]
 pub struct CookieCloudUpdateRequest {
     pub uuid: String,
     pub encrypted: String,
+    #[serde(default)]
+    pub crypto_type: Option<String>,
 }
 
 /// Unauthenticated CookieCloud server routes (mounted at root outside admin session auth).
+/// Includes permissive CORS (for chrome-extension:// popup/background requests),
+/// 32 MiB upload body limit, and transparent gzip request decompression.
 pub fn cookiecloud_router() -> Router<AppState> {
     Router::new()
+        .route("/cookiecloud", get(cookiecloud_root))
+        .route("/cookiecloud/", get(cookiecloud_root))
         .route("/cookiecloud/update", post(update_cookiecloud))
         .route(
             "/cookiecloud/get/{uuid}",
             get(get_cookiecloud).post(get_cookiecloud),
         )
+        .layer(DefaultBodyLimit::max(MAX_COOKIECLOUD_BODY_BYTES))
+        .layer(CorsLayer::permissive())
+}
+
+async fn cookiecloud_root() -> Json<Value> {
+    Json(json!({
+        "action": "done",
+        "message": "Kine CookieCloud server is running"
+    }))
+}
+
+fn decode_cookiecloud_body(headers: &HeaderMap, body: &[u8]) -> AppResult<CookieCloudUpdateRequest> {
+    let header_gzip = headers
+        .get(header::CONTENT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.to_ascii_lowercase().contains("gzip"))
+        .unwrap_or(false);
+    let magic_gzip = body.len() >= 2 && body[0] == 0x1f && body[1] == 0x8b;
+
+    let json_bytes = if header_gzip || magic_gzip {
+        let decoder = GzDecoder::new(body);
+        let mut out = Vec::new();
+        let mut limited = decoder.take(MAX_COOKIECLOUD_DECOMPRESSED_BYTES + 1);
+        limited.read_to_end(&mut out).map_err(|e| {
+            tracing::warn!(error = %e, "Failed to gunzip CookieCloud request body");
+            AppError::BadRequest(format!("failed to decompress gzip body: {e}"))
+        })?;
+        if (out.len() as u64) > MAX_COOKIECLOUD_DECOMPRESSED_BYTES {
+            return Err(AppError::BadRequest(
+                "CookieCloud decompressed payload exceeds 64 MiB limit".to_string(),
+            ));
+        }
+        out
+    } else {
+        body.to_vec()
+    };
+
+    serde_json::from_slice::<CookieCloudUpdateRequest>(&json_bytes).map_err(|e| {
+        tracing::warn!(error = %e, "Failed to parse CookieCloud update JSON body");
+        AppError::BadRequest(format!("invalid CookieCloud JSON body: {e}"))
+    })
 }
 
 async fn update_cookiecloud(
     State(state): State<AppState>,
-    Json(req): Json<CookieCloudUpdateRequest>,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> AppResult<Json<Value>> {
+    let req = decode_cookiecloud_body(&headers, &body)?;
     let uuid = req.uuid.trim();
     let encrypted = req.encrypted.trim();
     if uuid.is_empty() || uuid.len() > 128 {
@@ -49,10 +106,22 @@ async fn update_cookiecloud(
 
     let settings = state.db.load_settings(&state.cipher).await?;
     if uuid != settings.cookiecloud_uuid.as_str() {
+        tracing::warn!(
+            received_uuid = %uuid,
+            "Rejected CookieCloud upload: UUID does not match Kine settings"
+        );
         return Err(AppError::Forbidden(
-            "CookieCloud UUID 与系统配置不匹配".to_string(),
+            "CookieCloud UUID 与系统配置不匹配，请将 Kine 系统设置中的 UUID 填入浏览器插件"
+                .to_string(),
         ));
     }
+
+    tracing::debug!(
+        uuid = %uuid,
+        crypto_type = req.crypto_type.as_deref().unwrap_or("auto"),
+        encrypted_len = encrypted.len(),
+        "Received CookieCloud payload upload"
+    );
 
     state.db.upsert_cookiecloud_blob(uuid, encrypted).await?;
 

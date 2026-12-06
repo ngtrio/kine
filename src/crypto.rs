@@ -1,4 +1,4 @@
-use aes::Aes256;
+use aes::Aes128;
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use argon2::password_hash::SaltString;
@@ -17,10 +17,10 @@ use std::collections::HashMap;
 use crate::error::{AppError, AppResult};
 
 const ENCRYPTED_PREFIX: &str = "v1:";
-const OPENSSL_SALTED_MAGIC: &[u8; 8] = b"Salted__";
+const LEGACY_OPENSSL_PREFIX: &[u8; 8] = b"Salted__";
 
-type Aes256CbcDec = cbc::Decryptor<Aes256>;
-type Aes256CbcEnc = cbc::Encryptor<Aes256>;
+type Aes128CbcDec = cbc::Decryptor<Aes128>;
+type Aes128CbcEnc = cbc::Encryptor<Aes128>;
 
 /// AES-256-GCM cipher for encrypting sensitive credentials stored in SQLite.
 #[derive(Clone)]
@@ -138,89 +138,70 @@ pub struct CookieCloudPayload {
     pub update_time: Option<String>,
 }
 
-/// Derive OpenSSL EVP_BytesToKey (MD5, 1 iteration) 32-byte key + 16-byte IV,
-/// matching CryptoJS.AES.encrypt(plaintext, passphrase).
-fn evp_bytes_to_key_md5(passphrase: &[u8], salt: &[u8]) -> ([u8; 32], [u8; 16]) {
-    let mut derived = Vec::with_capacity(48);
-    let mut prev: Vec<u8> = Vec::new();
-    while derived.len() < 48 {
-        let mut hasher = Md5::new();
-        if !prev.is_empty() {
-            hasher.update(&prev);
-        }
-        hasher.update(passphrase);
-        hasher.update(salt);
-        prev = hasher.finalize().to_vec();
-        derived.extend_from_slice(&prev);
-    }
-    let mut key = [0u8; 32];
-    let mut iv = [0u8; 16];
-    key.copy_from_slice(&derived[..32]);
-    iv.copy_from_slice(&derived[32..48]);
-    (key, iv)
-}
-
-/// Derive the 16-character CookieCloud passphrase from uuid + password.
-fn cookiecloud_passphrase(uuid: &str, password: &str) -> String {
+/// Derive the 16-byte ASCII AES-128 key from `MD5(uuid + "-" + password)[..16]`.
+fn cookiecloud_key(uuid: &str, password: &str) -> [u8; 16] {
     let digest = hex::encode(Md5::digest(format!("{uuid}-{password}").as_bytes()));
-    digest[..16].to_string()
+    let mut key = [0u8; 16];
+    key.copy_from_slice(&digest.as_bytes()[..16]);
+    key
 }
 
-/// Decrypt a CryptoJS OpenSSL-formatted CookieCloud ciphertext into `CookieCloudPayload`.
+/// Decrypt a CookieCloud `aes-128-cbc-fixed` ciphertext into `CookieCloudPayload`.
+/// Uses standard AES-128-CBC (PKCS#7) with 16-byte ASCII MD5 key and 16 zero-byte IV.
 pub fn decrypt_cookiecloud(
     uuid: &str,
     password: &str,
     encrypted_b64: &str,
 ) -> AppResult<CookieCloudPayload> {
-    let raw = BASE64
+    let mut raw = BASE64
         .decode(encrypted_b64.trim())
         .map_err(|e| AppError::Crypto(format!("invalid CookieCloud base64: {e}")))?;
 
-    if raw.len() < 32 || &raw[..8] != OPENSSL_SALTED_MAGIC {
+    if raw.starts_with(LEGACY_OPENSSL_PREFIX) {
         return Err(AppError::Crypto(
-            "CookieCloud payload missing OpenSSL Salted__ header".to_string(),
+            "检测到旧版 legacy (CryptoJS) 密文，请在 CookieCloud 插件中将加密算法切换为 aes-128-cbc-fixed"
+                .to_string(),
         ));
     }
 
-    let salt = &raw[8..16];
-    let mut buf = raw[16..].to_vec();
-    let passphrase = cookiecloud_passphrase(uuid, password);
-    let (key, iv) = evp_bytes_to_key_md5(passphrase.as_bytes(), salt);
+    if raw.len() < 16 || raw.len() % 16 != 0 {
+        return Err(AppError::Crypto(
+            "invalid CookieCloud ciphertext length".to_string(),
+        ));
+    }
 
-    let decrypted = Aes256CbcDec::new(&key.into(), &iv.into())
-        .decrypt_padded_mut::<Pkcs7>(&mut buf)
-        .map_err(|_| AppError::Crypto("CookieCloud AES-256-CBC decryption failed".to_string()))?;
+    let key = cookiecloud_key(uuid, password);
+    let iv = [0u8; 16];
+
+    let decrypted = Aes128CbcDec::new(&key.into(), &iv.into())
+        .decrypt_padded_mut::<Pkcs7>(&mut raw)
+        .map_err(|_| {
+            AppError::Crypto("CookieCloud aes-128-cbc-fixed decryption failed".to_string())
+        })?;
 
     serde_json::from_slice::<CookieCloudPayload>(decrypted)
         .map_err(|e| AppError::Crypto(format!("invalid CookieCloud JSON payload: {e}")))
 }
 
-/// Encrypt a JSON payload in CryptoJS OpenSSL `Salted__` AES-256-CBC format (used by tests & tools).
-pub fn encrypt_cookiecloud_cryptojs(
+/// Encrypt a JSON payload in CookieCloud `aes-128-cbc-fixed` format (16-byte ASCII MD5 key,
+/// 16 zero-byte IV, PKCS#7 padding). Used by tests.
+pub fn encrypt_cookiecloud(
     uuid: &str,
     password: &str,
     plaintext_json: &str,
 ) -> AppResult<String> {
-    let mut salt = [0u8; 8];
-    OsRng.fill_bytes(&mut salt);
-
-    let passphrase = cookiecloud_passphrase(uuid, password);
-    let (key, iv) = evp_bytes_to_key_md5(passphrase.as_bytes(), &salt);
+    let key = cookiecloud_key(uuid, password);
+    let iv = [0u8; 16];
 
     let pt = plaintext_json.as_bytes();
     let mut buf = vec![0u8; pt.len() + 16];
     buf[..pt.len()].copy_from_slice(pt);
 
-    let ct = Aes256CbcEnc::new(&key.into(), &iv.into())
+    let ct = Aes128CbcEnc::new(&key.into(), &iv.into())
         .encrypt_padded_mut::<Pkcs7>(&mut buf, pt.len())
-        .map_err(|_| AppError::Crypto("CookieCloud encryption padding error".to_string()))?;
+        .map_err(|_| AppError::Crypto("CookieCloud AES-128 encryption padding error".to_string()))?;
 
-    let mut out = Vec::with_capacity(16 + ct.len());
-    out.extend_from_slice(OPENSSL_SALTED_MAGIC);
-    out.extend_from_slice(&salt);
-    out.extend_from_slice(ct);
-
-    Ok(BASE64.encode(out))
+    Ok(BASE64.encode(ct))
 }
 
 #[cfg(test)]
@@ -254,16 +235,16 @@ mod tests {
     }
 
     #[test]
-    fn cookiecloud_cryptojs_roundtrip() {
-        let uuid = "kine-test-uuid-001";
-        let password = "my-e2e-password";
+    fn cookiecloud_aes128_cbc_fixed_roundtrip_and_rejects_legacy() {
+        let uuid = "kine-aes128-uuid-002";
+        let password = "my-e2e-password-128";
         let json = r#"{
             "cookie_data": {
-                "hdsky.me": [
+                "chdbits.co": [
                     {
-                        "domain": ".hdsky.me",
+                        "domain": ".chdbits.co",
                         "name": "c_secure_uid",
-                        "value": "42",
+                        "value": "88",
                         "path": "/",
                         "secure": true,
                         "httpOnly": true
@@ -271,17 +252,21 @@ mod tests {
                 ]
             },
             "local_storage_data": {},
-            "update_time": "2026-12-05T08:00:00Z"
+            "update_time": "2026-12-05T13:30:00Z"
         }"#;
 
-        let encrypted = encrypt_cookiecloud_cryptojs(uuid, password, json).unwrap();
+        let encrypted = encrypt_cookiecloud(uuid, password, json).unwrap();
         let decoded = decrypt_cookiecloud(uuid, password, &encrypted).unwrap();
-        let cookies = decoded.cookie_data.get("hdsky.me").unwrap();
+        let cookies = decoded.cookie_data.get("chdbits.co").unwrap();
         assert_eq!(cookies.len(), 1);
         assert_eq!(cookies[0].name, "c_secure_uid");
-        assert_eq!(cookies[0].value, "42");
+        assert_eq!(cookies[0].value, "88");
 
-        // Wrong password must fail
         assert!(decrypt_cookiecloud(uuid, "wrong-pwd", &encrypted).is_err());
+
+        // Legacy Salted__ ciphertext returns a clear hint to switch to aes-128-cbc-fixed
+        let legacy_b64 = BASE64.encode(b"Salted__123456780123456789abcdef");
+        let err = decrypt_cookiecloud(uuid, password, &legacy_b64).unwrap_err();
+        assert!(err.to_string().contains("aes-128-cbc-fixed"));
     }
 }

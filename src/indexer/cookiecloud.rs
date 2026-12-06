@@ -294,7 +294,7 @@ mod tests {
         use axum::{Json, Router};
         use serde_json::json;
 
-        use crate::crypto::{decrypt_cookiecloud, encrypt_cookiecloud_cryptojs};
+        use crate::crypto::{decrypt_cookiecloud, encrypt_cookiecloud};
 
         let uuid = "kine-ext-uuid";
         let password = "ext-e2e-password";
@@ -312,7 +312,7 @@ mod tests {
             "local_storage_data": {}
         })
         .to_string();
-        let encrypted = encrypt_cookiecloud_cryptojs(uuid, password, &raw_payload).unwrap();
+        let encrypted = encrypt_cookiecloud(uuid, password, &raw_payload).unwrap();
         let enc_clone = encrypted.clone();
 
         let app = Router::new().route(

@@ -20,7 +20,7 @@ use tower::ServiceExt;
 use kine::AppState;
 use kine::api::build_router;
 use kine::config::AppConfig;
-use kine::crypto::encrypt_cookiecloud_cryptojs;
+use kine::crypto::encrypt_cookiecloud;
 use kine::db::transfers::UpsertDownloadTaskInput;
 use kine::domain::{MediaType, SearchQuery, TorrentFileInfo};
 use kine::http::HttpClients;
@@ -240,7 +240,7 @@ async fn v1_security_auth_gate_encryption_and_no_secret_leaks() {
         "update_time": "2026-12-05T09:00:00Z"
     })
     .to_string();
-    let encrypted_blob = encrypt_cookiecloud_cryptojs(cc_uuid, cc_pass, &payload_json).unwrap();
+    let encrypted_blob = encrypt_cookiecloud(cc_uuid, cc_pass, &payload_json).unwrap();
 
     let cc_up = req_raw(
         &app,
@@ -753,7 +753,7 @@ leechers = "td:nth-child(7)"
         "local_storage_data": {}
     })
     .to_string();
-    let cc_enc = encrypt_cookiecloud_cryptojs(cc_uuid, cc_pass, &cc_payload).unwrap();
+    let cc_enc = encrypt_cookiecloud(cc_uuid, cc_pass, &cc_payload).unwrap();
     let up_res = req_raw(
         &app,
         Method::POST,
@@ -1767,4 +1767,179 @@ async fn v1_m4_m5_transmission_hardlink_subtitles_emby_manual_queue_and_subscrip
     emby_srv.abort();
     tmdb_srv.abort();
     pt_srv.abort();
+}
+
+#[tokio::test]
+async fn cookiecloud_extension_gzip_cors_and_root_compat() {
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use std::io::Write;
+
+    let tmp = TempDir::new().unwrap();
+    let state = AppState::initialize(test_config(&tmp)).await.unwrap();
+    let app = build_router(state.clone());
+    let admin_cookie = setup_admin_cookie(&app).await;
+
+    let settings_res = req_raw(&app, Method::GET, "/api/v1/settings", Some(&admin_cookie), None).await;
+    let cc_uuid = read_json(settings_res).await["cookiecloud_uuid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let cc_password = "ext-password-123";
+
+    let save_res = req_raw(
+        &app,
+        Method::PUT,
+        "/api/v1/settings",
+        Some(&admin_cookie),
+        Some(json!({ "cookiecloud_password": cc_password })),
+    )
+    .await;
+    assert_eq!(save_res.status(), StatusCode::OK);
+
+    // 1. CORS preflight OPTIONS /cookiecloud/update from chrome-extension:// origin
+    let preflight = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::OPTIONS)
+                .uri("/cookiecloud/update")
+                .header(header::ORIGIN, "chrome-extension://test-extension-id")
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                .header(
+                    header::ACCESS_CONTROL_REQUEST_HEADERS,
+                    "content-type, content-encoding",
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        preflight.status().is_success(),
+        "CORS preflight failed with status {}",
+        preflight.status()
+    );
+    assert!(
+        preflight
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+        "CORS preflight missing Access-Control-Allow-Origin"
+    );
+
+    // 2. Gzip-compressed POST /cookiecloud/update (official CookieCloud pako.gzip behavior)
+    let raw_payload = json!({
+        "cookie_data": {
+            "hdsky.me": [{
+                "domain": ".hdsky.me",
+                "name": "c_secure_uid",
+                "value": "999",
+                "path": "/",
+                "secure": true,
+                "httpOnly": true
+            }]
+        },
+        "local_storage_data": {}
+    })
+    .to_string();
+    let encrypted = encrypt_cookiecloud(&cc_uuid, cc_password, &raw_payload).unwrap();
+    let body_json = json!({ "uuid": cc_uuid, "encrypted": encrypted }).to_string();
+
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(body_json.as_bytes()).unwrap();
+    let gz_bytes = encoder.finish().unwrap();
+
+    let update_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/cookiecloud/update")
+                .header(header::ORIGIN, "chrome-extension://test-extension-id")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_ENCODING, "gzip")
+                .body(Body::from(gz_bytes))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        update_res.status(),
+        StatusCode::OK,
+        "gzip POST /cookiecloud/update failed: {}",
+        read_body_text(update_res).await
+    );
+    assert!(
+        update_res
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+        "POST /cookiecloud/update missing Access-Control-Allow-Origin"
+    );
+    let update_json = read_json(update_res).await;
+    assert_eq!(update_json["action"], "done");
+
+    // 3. GET /cookiecloud root probe returns JSON instead of SPA HTML
+    let root_res = req_raw(&app, Method::GET, "/cookiecloud", None, None).await;
+    assert_eq!(root_res.status(), StatusCode::OK);
+    let root_json = read_json(root_res).await;
+    assert_eq!(root_json["action"], "done");
+
+    // 4. Newer `aes-128-cbc-fixed` mode + gzip upload decrypts and syncs site cookie cleanly
+    let add_site = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/sites",
+        Some(&admin_cookie),
+        Some(json!({
+            "code": "hdsky-cc",
+            "name": "HDSky CC Test",
+            "engine": "nexusphp",
+            "template_id": "hdsky",
+            "domain": "https://hdsky.me",
+            "passkey": "alreadyhaspasskey0123456789abcdef"
+        })),
+    )
+    .await;
+    assert_eq!(add_site.status(), StatusCode::CREATED);
+
+    let enc_fixed = encrypt_cookiecloud(&cc_uuid, cc_password, &raw_payload).unwrap();
+    let fixed_json = json!({
+        "uuid": cc_uuid,
+        "encrypted": enc_fixed,
+        "crypto_type": "aes-128-cbc-fixed"
+    })
+    .to_string();
+    let mut enc2 = GzEncoder::new(Vec::new(), Compression::default());
+    enc2.write_all(fixed_json.as_bytes()).unwrap();
+    let gz_fixed = enc2.finish().unwrap();
+
+    let fixed_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/cookiecloud/update")
+                .header(header::ORIGIN, "chrome-extension://test-extension-id")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_ENCODING, "gzip")
+                .body(Body::from(gz_fixed))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fixed_res.status(), StatusCode::OK);
+    assert_eq!(read_json(fixed_res).await["action"], "done");
+
+    let sites_res = req_raw(&app, Method::GET, "/api/v1/sites", Some(&admin_cookie), None).await;
+    let sites = read_json(sites_res).await;
+    let site = sites
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["code"] == "hdsky-cc")
+        .unwrap();
+    assert_eq!(
+        site["has_cookie"], true,
+        "aes-128-cbc-fixed upload should decrypt and update site cookie"
+    );
 }
