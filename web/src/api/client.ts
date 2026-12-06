@@ -351,7 +351,6 @@ export interface DownloaderView {
   has_password: boolean;
   default_download_dir: string;
   managed_label: string;
-  watch_dir_prefix: string | null;
   is_default: boolean;
   enabled: boolean;
   created_at: string;
@@ -366,7 +365,6 @@ export interface CreateDownloaderInput {
   password?: string | null;
   default_download_dir: string;
   managed_label?: string;
-  watch_dir_prefix?: string | null;
   is_default?: boolean;
   enabled?: boolean;
 }
@@ -379,7 +377,6 @@ export interface UpdateDownloaderPatch {
   password?: string | null;
   default_download_dir?: string;
   managed_label?: string;
-  watch_dir_prefix?: string | null;
   is_default?: boolean;
   enabled?: boolean;
 }
@@ -678,6 +675,23 @@ export const api = {
       body: JSON.stringify(input),
     }),
   listDownloads: () => request<DownloadTask[]>("/api/v1/downloads"),
+  syncDownloads: () =>
+    request<{ ok: boolean; processed: number }>("/api/v1/downloads/sync", {
+      method: "POST",
+    }),
+  deleteDownload: (
+    id: number,
+    options?: { delete_torrent?: boolean; delete_data?: boolean },
+  ) => {
+    const params = new URLSearchParams();
+    if (options?.delete_torrent) params.set("delete_torrent", "true");
+    if (options?.delete_data) params.set("delete_data", "true");
+    const qs = params.toString();
+    return request<{ ok: boolean; removed_from_downloader: boolean }>(
+      `/api/v1/downloads/${id}${qs ? `?${qs}` : ""}`,
+      { method: "DELETE" },
+    );
+  },
   listTransfers: () => request<MediaTransfer[]>("/api/v1/transfers"),
   listPendingTransfers: () => request<MediaTransfer[]>("/api/v1/transfers/pending"),
   resolveTransfer: (id: number, input: ResolveTransferInput) =>

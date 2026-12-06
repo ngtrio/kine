@@ -18,7 +18,6 @@ pub struct DownloaderRecord {
     pub password: Option<String>,
     pub default_download_dir: String,
     pub managed_label: String,
-    pub watch_dir_prefix: Option<String>,
     pub is_default: bool,
     pub enabled: bool,
     pub created_at: String,
@@ -36,7 +35,6 @@ impl DownloaderRecord {
             has_password: self.password.is_some(),
             default_download_dir: self.default_download_dir.clone(),
             managed_label: self.managed_label.clone(),
-            watch_dir_prefix: self.watch_dir_prefix.clone(),
             is_default: self.is_default,
             enabled: self.enabled,
             created_at: self.created_at.clone(),
@@ -65,7 +63,6 @@ pub struct DownloaderView {
     pub has_password: bool,
     pub default_download_dir: String,
     pub managed_label: String,
-    pub watch_dir_prefix: Option<String>,
     pub is_default: bool,
     pub enabled: bool,
     pub created_at: String,
@@ -81,7 +78,6 @@ pub struct CreateDownloaderInput {
     pub password: Option<String>,
     pub default_download_dir: String,
     pub managed_label: String,
-    pub watch_dir_prefix: Option<String>,
     pub is_default: bool,
     pub enabled: bool,
 }
@@ -95,7 +91,6 @@ pub struct UpdateDownloaderPatch {
     pub password: Option<String>,
     pub default_download_dir: Option<String>,
     pub managed_label: Option<String>,
-    pub watch_dir_prefix: Option<String>,
     pub is_default: Option<bool>,
     pub enabled: Option<bool>,
 }
@@ -193,7 +188,6 @@ fn map_downloader_row(
         password,
         default_download_dir: r.get("default_download_dir"),
         managed_label: r.get("managed_label"),
-        watch_dir_prefix: r.get("watch_dir_prefix"),
         is_default: r.get::<i64, _>("is_default") != 0,
         enabled: r.get::<i64, _>("enabled") != 0,
         created_at: r.get("created_at"),
@@ -253,7 +247,7 @@ impl Database {
     pub async fn list_downloaders(&self, cipher: &MasterCipher) -> AppResult<Vec<DownloaderRecord>> {
         let rows = sqlx::query(
             "SELECT id, name, kind, rpc_url, username, password_enc, default_download_dir,
-                    managed_label, watch_dir_prefix, is_default, enabled, created_at, updated_at
+                    managed_label, is_default, enabled, created_at, updated_at
              FROM downloaders
              ORDER BY is_default DESC, id ASC",
         )
@@ -269,7 +263,7 @@ impl Database {
     ) -> AppResult<Vec<DownloaderRecord>> {
         let rows = sqlx::query(
             "SELECT id, name, kind, rpc_url, username, password_enc, default_download_dir,
-                    managed_label, watch_dir_prefix, is_default, enabled, created_at, updated_at
+                    managed_label, is_default, enabled, created_at, updated_at
              FROM downloaders
              WHERE enabled = 1
              ORDER BY is_default DESC, id ASC",
@@ -287,7 +281,7 @@ impl Database {
     ) -> AppResult<Option<DownloaderRecord>> {
         let row = sqlx::query(
             "SELECT id, name, kind, rpc_url, username, password_enc, default_download_dir,
-                    managed_label, watch_dir_prefix, is_default, enabled, created_at, updated_at
+                    managed_label, is_default, enabled, created_at, updated_at
              FROM downloaders
              WHERE id = ?1",
         )
@@ -304,7 +298,7 @@ impl Database {
     ) -> AppResult<Option<DownloaderRecord>> {
         let row = sqlx::query(
             "SELECT id, name, kind, rpc_url, username, password_enc, default_download_dir,
-                    managed_label, watch_dir_prefix, is_default, enabled, created_at, updated_at
+                    managed_label, is_default, enabled, created_at, updated_at
              FROM downloaders
              WHERE enabled = 1
              ORDER BY is_default DESC, id ASC
@@ -342,8 +336,8 @@ impl Database {
         let res = sqlx::query(
             "INSERT INTO downloaders (
                 name, kind, rpc_url, username, password_enc, default_download_dir,
-                managed_label, watch_dir_prefix, is_default, enabled
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                managed_label, is_default, enabled
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         )
         .bind(input.name.trim())
         .bind(input.kind.trim())
@@ -352,13 +346,6 @@ impl Database {
         .bind(password_enc)
         .bind(input.default_download_dir.trim())
         .bind(input.managed_label.trim())
-        .bind(
-            input
-                .watch_dir_prefix
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty()),
-        )
         .bind(if make_default { 1_i64 } else { 0_i64 })
         .bind(if input.enabled { 1_i64 } else { 0_i64 })
         .execute(&mut *tx)
@@ -430,11 +417,6 @@ impl Database {
             .map(str::trim)
             .unwrap_or(&existing.managed_label)
             .to_string();
-        let watch_dir_prefix = match patch.watch_dir_prefix {
-            Some(ref w) if w.trim().is_empty() => None,
-            Some(ref w) => Some(w.trim().to_string()),
-            None => existing.watch_dir_prefix.clone(),
-        };
         let is_default = patch.is_default.unwrap_or(existing.is_default);
         let enabled = patch.enabled.unwrap_or(existing.enabled);
 
@@ -455,11 +437,10 @@ impl Database {
                  password_enc = ?5,
                  default_download_dir = ?6,
                  managed_label = ?7,
-                 watch_dir_prefix = ?8,
-                 is_default = ?9,
-                 enabled = ?10,
+                 is_default = ?8,
+                 enabled = ?9,
                  updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-             WHERE id = ?11",
+             WHERE id = ?10",
         )
         .bind(name)
         .bind(kind)
@@ -468,7 +449,6 @@ impl Database {
         .bind(password_enc)
         .bind(default_download_dir)
         .bind(managed_label)
-        .bind(watch_dir_prefix)
         .bind(if is_default { 1_i64 } else { 0_i64 })
         .bind(if enabled { 1_i64 } else { 0_i64 })
         .bind(id)
@@ -647,6 +627,89 @@ impl Database {
         .execute(self.pool())
         .await?;
         Ok(())
+    }
+
+    /// List tasks currently awaiting download completion (`queued` or `downloading`)
+    /// for a given downloader instance so the poller can detect torrents removed externally.
+    pub async fn list_active_download_tasks_for_downloader(
+        &self,
+        downloader_id: i64,
+    ) -> AppResult<Vec<DownloadTask>> {
+        let rows = sqlx::query(
+            "SELECT id, downloader_id, info_hash, site_id, site_torrent_id, tmdb_id, media_type,
+                    subscription_id, title, save_path, total_size_bytes, source, status, error_msg,
+                    created_at, completed_at
+             FROM download_tasks
+             WHERE downloader_id = ?1 AND status IN ('queued', 'downloading')
+             ORDER BY id ASC",
+        )
+        .bind(downloader_id)
+        .fetch_all(self.pool())
+        .await?;
+
+        Ok(rows.iter().map(map_download_task_row).collect())
+    }
+
+    /// Atomically mark a still-active (`queued`/`downloading`) task as `failed` when its torrent
+    /// is no longer present in the downloader, and reset any linked downloading subscription
+    /// episodes back to `missing` so subscriptions can re-match cleanly.
+    pub async fn mark_download_task_removed_if_active(
+        &self,
+        id: i64,
+        error_msg: &str,
+    ) -> AppResult<bool> {
+        let mut tx = self.pool().begin().await?;
+
+        let res = sqlx::query(
+            "UPDATE download_tasks
+             SET status = 'failed',
+                 error_msg = ?1
+             WHERE id = ?2 AND status IN ('queued', 'downloading')",
+        )
+        .bind(error_msg)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+
+        let updated = res.rows_affected() > 0;
+        if updated {
+            sqlx::query(
+                "UPDATE subscription_episodes
+                 SET status = 'missing',
+                     download_task_id = NULL
+                 WHERE download_task_id = ?1 AND status = 'downloading'",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(updated)
+    }
+
+    /// Delete a download task record and detach any referencing subscription episodes
+    /// (resetting `downloading` episodes back to `missing` while preserving `organized`/`in_emby`).
+    pub async fn delete_download_task(&self, id: i64) -> AppResult<bool> {
+        let mut tx = self.pool().begin().await?;
+
+        sqlx::query(
+            "UPDATE subscription_episodes
+             SET status = CASE WHEN status = 'downloading' THEN 'missing' ELSE status END,
+                 download_task_id = NULL
+             WHERE download_task_id = ?1",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+
+        let res = sqlx::query("DELETE FROM download_tasks WHERE id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+
+        tx.commit().await?;
+        Ok(res.rows_affected() > 0)
     }
 
     // ---- Torrent File Fingerprints (V1.5 cross-seeding hook) ----
@@ -920,7 +983,6 @@ mod tests {
                     password: Some("super-secret-pw".to_string()),
                     default_download_dir: "/data/downloads".to_string(),
                     managed_label: "kine".to_string(),
-                    watch_dir_prefix: Some("/data/downloads/kine".to_string()),
                     is_default: false, // auto-defaulted since first
                     enabled: true,
                 },

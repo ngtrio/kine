@@ -2,7 +2,7 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, patch, post};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
@@ -15,6 +15,7 @@ use crate::domain::{AddTorrentRequest, Downloader, MediaType, PromoType, Torrent
 use crate::error::{AppError, AppResult};
 use crate::indexer::registry::build_indexer;
 use crate::organizer::pipeline::resolve_manual_transfer;
+use crate::scheduler::jobs::run_transmission_poll_once;
 
 pub fn downloads_router() -> Router<AppState> {
     Router::new()
@@ -25,7 +26,9 @@ pub fn downloads_router() -> Router<AppState> {
         )
         .route("/downloaders/{id}/test", post(test_downloader))
         .route("/downloads/push", post(push_download))
+        .route("/downloads/sync", post(sync_downloads))
         .route("/downloads", get(list_downloads))
+        .route("/downloads/{id}", delete(delete_download))
         .route("/transfers", get(list_transfers))
         .route("/transfers/pending", get(list_pending_transfers))
         .route("/transfers/{id}/resolve", post(resolve_transfer))
@@ -40,7 +43,6 @@ pub struct CreateDownloaderRequest {
     pub password: Option<String>,
     pub default_download_dir: String,
     pub managed_label: Option<String>,
-    pub watch_dir_prefix: Option<String>,
     pub is_default: Option<bool>,
     pub enabled: Option<bool>,
 }
@@ -56,8 +58,6 @@ pub struct UpdateDownloaderRequest {
     pub password: Option<String>,
     pub default_download_dir: Option<String>,
     pub managed_label: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_nullable_string")]
-    pub watch_dir_prefix: Option<String>,
     pub is_default: Option<bool>,
     pub enabled: Option<bool>,
 }
@@ -118,6 +118,26 @@ pub struct ResolveTransferRequest {
     pub episode: Option<u32>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct DeleteDownloadQuery {
+    #[serde(default)]
+    pub delete_torrent: bool,
+    #[serde(default)]
+    pub delete_data: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DeleteDownloadResponse {
+    pub ok: bool,
+    pub removed_from_downloader: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SyncDownloadsResponse {
+    pub ok: bool,
+    pub processed: usize,
+}
+
 async fn list_downloaders(
     _auth: AuthUser,
     State(state): State<AppState>,
@@ -175,7 +195,6 @@ async fn create_downloader(
                 password: req.password,
                 default_download_dir: req.default_download_dir,
                 managed_label,
-                watch_dir_prefix: req.watch_dir_prefix,
                 is_default: req.is_default.unwrap_or(false),
                 enabled: req.enabled.unwrap_or(true),
             },
@@ -213,7 +232,6 @@ async fn update_downloader(
                 password: req.password,
                 default_download_dir: req.default_download_dir,
                 managed_label: req.managed_label,
-                watch_dir_prefix: req.watch_dir_prefix,
                 is_default: req.is_default,
                 enabled: req.enabled,
             },
@@ -365,7 +383,7 @@ pub async fn push_torrent_to_downloader(
     let info_hash = tr_client
         .add_torrent(AddTorrentRequest {
             torrent_bytes,
-            download_dir: Some(downloader.default_download_dir.clone()),
+            download_dir: None,
             labels,
             paused: false,
         })
@@ -421,6 +439,62 @@ async fn list_downloads(
     let limit = q.limit.clamp(1, 500);
     let tasks = state.db.list_download_tasks(limit).await?;
     Ok(Json(tasks))
+}
+
+async fn sync_downloads(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<SyncDownloadsResponse>> {
+    let processed = run_transmission_poll_once(&state).await?;
+    Ok(Json(SyncDownloadsResponse {
+        ok: true,
+        processed,
+    }))
+}
+
+async fn delete_download(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Query(q): Query<DeleteDownloadQuery>,
+) -> AppResult<Json<DeleteDownloadResponse>> {
+    let Some(task) = state.db.get_download_task(id).await? else {
+        return Err(AppError::NotFound(format!("download task {id} not found")));
+    };
+
+    let mut removed_from_downloader = false;
+    if (q.delete_torrent || q.delete_data)
+        && let Some(dl) = state
+            .db
+            .get_downloader(task.downloader_id, &state.cipher)
+            .await?
+        && dl.kind == "transmission"
+    {
+        let tr_client = dl.to_transmission_client(&state.http_clients);
+        tr_client
+            .remove_torrent(&task.info_hash, q.delete_data)
+            .await?;
+        removed_from_downloader = true;
+    }
+
+    state.db.delete_download_task(id).await?;
+
+    let detail = if q.delete_data {
+        format!("{}（已同步从下载器移除种子及本地文件）", task.title)
+    } else if removed_from_downloader {
+        format!("{}（已同步从下载器移除种子）", task.title)
+    } else {
+        format!("{}（仅清理 Kine 任务记录）", task.title)
+    };
+    let _ = state
+        .db
+        .record_event("info", "transfer", "已删除下载任务", &detail, None)
+        .await;
+
+    Ok(Json(DeleteDownloadResponse {
+        ok: true,
+        removed_from_downloader,
+    }))
 }
 
 async fn list_transfers(

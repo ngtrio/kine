@@ -33,6 +33,7 @@ pub struct AppState {
     pub http_clients: Arc<HttpClients>,
     pub rate_limiter: Arc<SiteRateLimiter>,
     pub templates: Arc<TemplateStore>,
+    pub transmission_poll_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AppState {
@@ -67,6 +68,7 @@ impl AppState {
             http_clients: Arc::new(http_clients),
             rate_limiter: Arc::new(SiteRateLimiter::new()),
             templates,
+            transmission_poll_lock: Arc::new(tokio::sync::Mutex::new(())),
         };
 
         bootstrap_admin_from_env(&state)

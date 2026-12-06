@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -7,7 +8,7 @@ use crate::api::cookiecloud::sync_from_cookiecloud;
 use crate::api::subscriptions::sync_single_subscription;
 use crate::db::transfers::UpsertDownloadTaskInput;
 use crate::domain::Downloader;
-use crate::downloader::should_takeover;
+use crate::downloader::{rebase_remote_download_dir, should_takeover};
 use crate::error::AppResult;
 use crate::indexer::registry::build_indexer;
 use crate::organizer::pipeline::organize_download_task;
@@ -127,10 +128,11 @@ pub fn spawn_all_loops(state: AppState) {
 
 /// Poll all enabled Transmission instances once:
 /// - Detect completion of app-managed tasks
-/// - Detect completed manual torrents matching `managed_label` or `watch_dir_prefix`
+/// - Detect completed manual torrents matching `managed_label`
 /// - Persist exact file byte fingerprints into `torrent_file_fingerprints`
 /// - Trigger same-filesystem hardlink organizer & Emby refresh
 pub async fn run_transmission_poll_once(state: &AppState) -> AppResult<usize> {
+    let _poll_guard = state.transmission_poll_lock.lock().await;
     let downloaders = state.db.list_enabled_downloaders(&state.cipher).await?;
     let mut processed = 0usize;
 
@@ -138,7 +140,26 @@ pub async fn run_transmission_poll_once(state: &AppState) -> AppResult<usize> {
         if dl.kind != "transmission" {
             continue;
         }
+        // Snapshot active tasks BEFORE listing torrents from Transmission so a task pushed
+        // concurrently while `list_torrents` is in flight cannot be misclassified as missing.
+        let active_tasks = state
+            .db
+            .list_active_download_tasks_for_downloader(dl.id)
+            .await?;
+
         let client = dl.to_transmission_client(&state.http_clients);
+        let remote_session_root = match client.default_download_dir().await {
+            Ok(dir) => dir,
+            Err(err) => {
+                tracing::warn!(
+                    downloader = %dl.name,
+                    error = %err,
+                    "Failed to fetch Transmission default download-dir via session-get"
+                );
+                continue;
+            }
+        };
+
         let torrents = match client.list_torrents().await {
             Ok(list) => list,
             Err(err) => {
@@ -151,27 +172,84 @@ pub async fn run_transmission_poll_once(state: &AppState) -> AppResult<usize> {
             }
         };
 
+        let present_hashes: HashSet<String> = torrents
+            .iter()
+            .map(|t| t.info_hash.trim().to_ascii_lowercase())
+            .collect();
+
         for torrent in torrents {
+            let mapped_local_dir = rebase_remote_download_dir(
+                &torrent.download_dir,
+                &remote_session_root,
+                &dl.default_download_dir,
+            );
             let existing = state
                 .db
                 .get_download_task_by_hash(dl.id, &torrent.info_hash)
                 .await?;
 
             if let Some(mut task) = existing {
-                let _ = state
-                    .db
-                    .update_download_task_metadata(
-                        task.id,
-                        &torrent.download_dir,
-                        torrent.total_size as i64,
-                    )
-                    .await;
-                task.save_path = torrent.download_dir.clone();
+                if let Some(ref local_dir) = mapped_local_dir {
+                    let _ = state
+                        .db
+                        .update_download_task_metadata(
+                            task.id,
+                            local_dir,
+                            torrent.total_size as i64,
+                        )
+                        .await;
+                    task.save_path = local_dir.clone();
+                } else {
+                    let _ = state
+                        .db
+                        .update_download_task_metadata(task.id, "", torrent.total_size as i64)
+                        .await;
+                }
                 task.total_size_bytes = torrent.total_size as i64;
 
                 let awaiting_completion =
                     matches!(task.status.as_str(), "queued" | "downloading" | "completed");
-                if awaiting_completion && torrent.is_finished {
+                if awaiting_completion && let Some(ref local_err) = torrent.local_error {
+                    let msg = format!("Transmission 本地错误: {local_err}");
+                    state
+                        .db
+                        .update_download_task_status(task.id, "failed", Some(&msg), false)
+                        .await?;
+                    let _ = state
+                        .db
+                        .record_event(
+                            "error",
+                            "transfer",
+                            "Transmission 下载异常",
+                            &format!("{} ({}): {}", task.title, dl.name, local_err),
+                            None,
+                        )
+                        .await;
+                    processed += 1;
+                } else if awaiting_completion && torrent.is_finished {
+                    if mapped_local_dir.is_none() {
+                        let msg = format!(
+                            "种子保存路径 '{}' 不在 Transmission 默认下载目录 '{}' 下，无法映射到 Kine 本地目录 '{}'",
+                            torrent.download_dir, remote_session_root, dl.default_download_dir
+                        );
+                        state
+                            .db
+                            .update_download_task_status(task.id, "failed", Some(&msg), true)
+                            .await?;
+                        let _ = state
+                            .db
+                            .record_event(
+                                "warn",
+                                "transfer",
+                                "下载目录超出默认根路径",
+                                &msg,
+                                None,
+                            )
+                            .await;
+                        processed += 1;
+                        continue;
+                    }
+
                     state
                         .db
                         .update_download_task_status(task.id, "completed", None, true)
@@ -204,7 +282,9 @@ pub async fn run_transmission_poll_once(state: &AppState) -> AppResult<usize> {
                     }
                     processed += 1;
                 }
-            } else if should_takeover(&torrent, &dl.managed_label, dl.watch_dir_prefix.as_deref()) {
+            } else if let Some(local_dir) = mapped_local_dir
+                && should_takeover(&torrent, &dl.managed_label)
+            {
                 let task = state
                     .db
                     .upsert_download_task(&UpsertDownloadTaskInput {
@@ -216,7 +296,7 @@ pub async fn run_transmission_poll_once(state: &AppState) -> AppResult<usize> {
                         media_type: None,
                         subscription_id: None,
                         title: torrent.name.clone(),
-                        save_path: torrent.download_dir.clone(),
+                        save_path: local_dir,
                         total_size_bytes: torrent.total_size as i64,
                         source: "manual_takeover".to_string(),
                         status: "completed".to_string(),
@@ -249,6 +329,37 @@ pub async fn run_transmission_poll_once(state: &AppState) -> AppResult<usize> {
                         "Organize pipeline failed for manual takeover task"
                     );
                 }
+                processed += 1;
+            }
+        }
+
+        // Reconcile active tasks whose torrents were deleted directly inside Transmission.
+        for task in active_tasks {
+            let hash = task.info_hash.trim().to_ascii_lowercase();
+            if present_hashes.contains(&hash) {
+                continue;
+            }
+            if state
+                .db
+                .mark_download_task_removed_if_active(task.id, "种子已从下载器中移除")
+                .await?
+            {
+                tracing::info!(
+                    task_id = task.id,
+                    hash = %hash,
+                    downloader = %dl.name,
+                    "Marked active download task as failed because torrent was removed from Transmission"
+                );
+                let _ = state
+                    .db
+                    .record_event(
+                        "warn",
+                        "transfer",
+                        "下载任务已从下载器移除",
+                        &format!("{} 已不在 {} 中，已自动结束下载状态", task.title, dl.name),
+                        None,
+                    )
+                    .await;
                 processed += 1;
             }
         }

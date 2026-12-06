@@ -173,7 +173,9 @@ async fn v1_security_auth_gate_encryption_and_no_secret_leaks() {
         (Method::DELETE, "/api/v1/downloaders/1", None),
         (Method::POST, "/api/v1/downloaders/1/test", None),
         (Method::POST, "/api/v1/downloads/push", Some(json!({}))),
+        (Method::POST, "/api/v1/downloads/sync", None),
         (Method::GET, "/api/v1/downloads", None),
+        (Method::DELETE, "/api/v1/downloads/1", None),
         (Method::GET, "/api/v1/transfers", None),
         (Method::GET, "/api/v1/transfers/pending", None),
         (Method::POST, "/api/v1/transfers/1/resolve", Some(json!({}))),
@@ -1047,6 +1049,7 @@ struct MockTrState {
     sid: String,
     torrents: Arc<RwLock<Vec<MockTrTorrent>>>,
     added_labels: Arc<Mutex<Vec<Vec<String>>>>,
+    added_download_dirs: Arc<Mutex<Vec<Option<String>>>>,
     handshake_hits: Arc<AtomicUsize>,
 }
 
@@ -1072,6 +1075,7 @@ async fn v1_m4_m5_transmission_hardlink_subtitles_emby_manual_queue_and_subscrip
         sid: "kine-tr-session-409".to_string(),
         torrents: Arc::new(RwLock::new(Vec::new())),
         added_labels: Arc::new(Mutex::new(Vec::new())),
+        added_download_dirs: Arc::new(Mutex::new(Vec::new())),
         handshake_hits: Arc::new(AtomicUsize::new(0)),
     };
     let next_hash_counter = Arc::new(AtomicUsize::new(1));
@@ -1120,6 +1124,11 @@ async fn v1_m4_m5_transmission_hardlink_subtitles_emby_manual_queue_and_subscrip
                                     })
                                     .unwrap_or_default();
                                 st.added_labels.lock().await.push(labels);
+                                let req_dir = body
+                                    .pointer("/arguments/download-dir")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string);
+                                st.added_download_dirs.lock().await.push(req_dir);
                                 let idx = hash_ctr.fetch_add(1, Ordering::SeqCst);
                                 let hash = format!("{idx:040x}");
                                 Json(json!({
@@ -1399,7 +1408,6 @@ async fn v1_m4_m5_transmission_hardlink_subtitles_emby_manual_queue_and_subscrip
             "password": "tr-password",
             "default_download_dir": dl_dir.to_string_lossy(),
             "managed_label": "kine",
-            "watch_dir_prefix": watch_dir.to_string_lossy(),
             "is_default": true
         })),
     )
@@ -1451,6 +1459,11 @@ async fn v1_m4_m5_transmission_hardlink_subtitles_emby_manual_queue_and_subscrip
         tr_state.added_labels.lock().await[0],
         vec!["kine".to_string()]
     );
+    assert_eq!(
+        tr_state.added_download_dirs.lock().await[0],
+        None,
+        "Kine must not pass its local container path as Transmission download-dir"
+    );
 
     // Materialize downloaded movie + companion subtitles on disk
     let movie_src_dir = dl_dir.join("Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX-WiKi");
@@ -1470,10 +1483,12 @@ async fn v1_m4_m5_transmission_hardlink_subtitles_emby_manual_queue_and_subscrip
 
     {
         let mut guard = tr_state.torrents.write().await;
+        // Simulate decoupled Docker mounts: Transmission reports `/downloads` and
+        // `/downloads/manual_watch`, while Kine maps them into `dl_dir` and `watch_dir`.
         guard.push(MockTrTorrent {
             hash: movie_hash.clone(),
             name: "Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX-WiKi".to_string(),
-            download_dir: dl_dir.to_string_lossy().to_string(),
+            download_dir: "/downloads".to_string(),
             labels: vec!["kine".to_string()],
             percent_done: 1.0,
             is_finished: true,
@@ -1492,8 +1507,8 @@ async fn v1_m4_m5_transmission_hardlink_subtitles_emby_manual_queue_and_subscrip
         guard.push(MockTrTorrent {
             hash: "ffffffffffffffffffffffffffffffffffffffff".to_string(),
             name: "unrecognizable_xyz_999.mkv".to_string(),
-            download_dir: watch_dir.to_string_lossy().to_string(),
-            labels: vec![], // no label, matched via watch_dir_prefix!
+            download_dir: "/downloads/manual_watch".to_string(),
+            labels: vec!["Kine".to_string()], // case-insensitive managed_label takeover + subdir rebase!
             percent_done: 1.0,
             is_finished: true,
             total_size: 20,
@@ -1942,4 +1957,445 @@ async fn cookiecloud_extension_gzip_cors_and_root_compat() {
         site["has_cookie"], true,
         "aes-128-cbc-fixed upload should decrypt and update site cookie"
     );
+}
+
+#[tokio::test]
+async fn transmission_removed_torrent_reconciliation_and_delete_download_api() {
+    use kine::db::subscriptions::{CreateSubscriptionInput, UpsertEpisodeInput};
+
+    #[derive(Clone, Default)]
+    struct MockRemoveTrState {
+        torrents: Arc<RwLock<Vec<Value>>>,
+        removed_calls: Arc<Mutex<Vec<(Vec<String>, bool)>>>,
+    }
+
+    let tr_state = MockRemoveTrState::default();
+    let tr_router = Router::new()
+        .route(
+            "/transmission/rpc",
+            post(
+                |axum::extract::State(st): axum::extract::State<MockRemoveTrState>,
+                 headers: HeaderMap,
+                 Json(body): Json<Value>| async move {
+                    if headers
+                        .get("X-Transmission-Session-Id")
+                        .and_then(|v| v.to_str().ok())
+                        != Some("tr-reconcile-sid")
+                    {
+                        let mut resp = StatusCode::CONFLICT.into_response();
+                        resp.headers_mut().insert(
+                            "X-Transmission-Session-Id",
+                            HeaderValue::from_static("tr-reconcile-sid"),
+                        );
+                        return resp;
+                    }
+                    match body.get("method").and_then(Value::as_str).unwrap_or("") {
+                        "session-get" => Json(json!({
+                            "result": "success",
+                            "arguments": {
+                                "version": "4.0.6 (mock)",
+                                "rpc-version": 17,
+                                "download-dir": "/download1"
+                            }
+                        }))
+                        .into_response(),
+                        "torrent-get" => {
+                            let list = st.torrents.read().await.clone();
+                            Json(json!({
+                                "result": "success",
+                                "arguments": { "torrents": list }
+                            }))
+                            .into_response()
+                        }
+                        "torrent-remove" => {
+                            let ids: Vec<String> = body
+                                .pointer("/arguments/ids")
+                                .and_then(Value::as_array)
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(Value::as_str)
+                                        .map(str::to_string)
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            let delete_local = body
+                                .pointer("/arguments/delete-local-data")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            st.removed_calls.lock().await.push((ids.clone(), delete_local));
+                            let mut guard = st.torrents.write().await;
+                            guard.retain(|t| {
+                                let h = t
+                                    .get("hashString")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_ascii_lowercase();
+                                !ids.iter().any(|rm| rm.eq_ignore_ascii_case(&h))
+                            });
+                            Json(json!({ "result": "success", "arguments": {} })).into_response()
+                        }
+                        _ => Json(json!({ "result": "success", "arguments": {} })).into_response(),
+                    }
+                },
+            ),
+        )
+        .with_state(tr_state.clone());
+    let (tr_url, tr_srv) = spawn_mock_server(tr_router).await;
+
+    let tmp = TempDir::new().unwrap();
+    let state = AppState::initialize(test_config(&tmp)).await.unwrap();
+    let app = build_router(state.clone());
+    let cookie = setup_admin_cookie(&app).await;
+
+    // 1. Register mock Transmission downloader
+    let dl_res = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/downloaders",
+        Some(&cookie),
+        Some(json!({
+            "name": "TR Reconcile",
+            "kind": "transmission",
+            "rpc_url": format!("{tr_url}/transmission/rpc"),
+            "default_download_dir": "/data/download",
+            "managed_label": "kine",
+            "is_default": true
+        })),
+    )
+    .await;
+    assert_eq!(dl_res.status(), StatusCode::CREATED);
+    let dl_id = read_json(dl_res).await["id"].as_i64().unwrap();
+
+    // 2. Seed a subscription with 2 episodes and 2 downloading tasks:
+    //    - hash_gone: already removed from Transmission externally
+    //    - hash_present: still actively downloading in Transmission
+    let sub = state
+        .db
+        .create_subscription(&CreateSubscriptionInput {
+            tmdb_id: 9001,
+            imdb_id: None,
+            media_type: "tv".to_string(),
+            title: "Test Show".to_string(),
+            original_title: None,
+            year: Some(2025),
+            poster_path: None,
+            season_number: Some(1),
+            scoring_profile_id: None,
+            site_ids: vec![],
+            status: "active".to_string(),
+        })
+        .await
+        .unwrap();
+    state
+        .db
+        .upsert_subscription_episodes(
+            sub.id,
+            &[
+                UpsertEpisodeInput {
+                    season: 1,
+                    episode: 1,
+                    air_date: None,
+                    status: "missing".to_string(),
+                },
+                UpsertEpisodeInput {
+                    season: 1,
+                    episode: 2,
+                    air_date: None,
+                    status: "missing".to_string(),
+                },
+            ],
+        )
+        .await
+        .unwrap();
+
+    let hash_gone = "1111111111111111111111111111111111111111";
+    let hash_present = "2222222222222222222222222222222222222222";
+
+    let task_gone = state
+        .db
+        .upsert_download_task(&UpsertDownloadTaskInput {
+            downloader_id: dl_id,
+            info_hash: hash_gone.to_string(),
+            site_id: None,
+            site_torrent_id: None,
+            tmdb_id: Some(9001),
+            media_type: Some("tv".to_string()),
+            subscription_id: Some(sub.id),
+            title: "Test.Show.S01E01.2160p".to_string(),
+            save_path: "/data/download".to_string(),
+            total_size_bytes: 1_000_000,
+            source: "app".to_string(),
+            status: "downloading".to_string(),
+            error_msg: None,
+        })
+        .await
+        .unwrap();
+    let task_present = state
+        .db
+        .upsert_download_task(&UpsertDownloadTaskInput {
+            downloader_id: dl_id,
+            info_hash: hash_present.to_string(),
+            site_id: None,
+            site_torrent_id: None,
+            tmdb_id: Some(9001),
+            media_type: Some("tv".to_string()),
+            subscription_id: Some(sub.id),
+            title: "Test.Show.S01E02.2160p".to_string(),
+            save_path: "/data/download".to_string(),
+            total_size_bytes: 2_000_000,
+            source: "app".to_string(),
+            status: "downloading".to_string(),
+            error_msg: None,
+        })
+        .await
+        .unwrap();
+
+    state
+        .db
+        .set_episode_status(sub.id, 1, 1, "downloading", Some(task_gone.id))
+        .await
+        .unwrap();
+    state
+        .db
+        .set_episode_status(sub.id, 1, 2, "downloading", Some(task_present.id))
+        .await
+        .unwrap();
+
+    // Only `hash_present` exists in Transmission (simulating user deleted `hash_gone` in TR)
+    tr_state.torrents.write().await.push(json!({
+        "id": 1,
+        "hashString": hash_present,
+        "name": "Test.Show.S01E02.2160p",
+        "downloadDir": "/download1",
+        "labels": ["kine"],
+        "percentDone": 0.35,
+        "totalSize": 2_000_000_u64,
+        "isFinished": false,
+        "leftUntilDone": 1_300_000_u64
+    }));
+
+    // 3. Trigger sync via API -> `task_gone` transitions to failed + S01E01 resets to missing
+    let sync_res = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/downloads/sync",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(sync_res.status(), StatusCode::OK);
+    let sync_json = read_json(sync_res).await;
+    assert_eq!(sync_json["processed"], 1);
+
+    let updated_gone = state.db.get_download_task(task_gone.id).await.unwrap().unwrap();
+    assert_eq!(updated_gone.status, "failed");
+    assert_eq!(
+        updated_gone.error_msg.as_deref(),
+        Some("种子已从下载器中移除")
+    );
+
+    let updated_present = state
+        .db
+        .get_download_task(task_present.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(updated_present.status, "downloading");
+
+    let sub_after_sync = state.db.get_subscription(sub.id).await.unwrap().unwrap();
+    assert_eq!(sub_after_sync.episodes[0].status, "missing");
+    assert_eq!(sub_after_sync.episodes[0].download_task_id, None);
+    assert_eq!(sub_after_sync.episodes[1].status, "downloading");
+
+    // Re-running sync is idempotent (0 newly reconciled)
+    let sync_again = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/downloads/sync",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(sync_again.status(), StatusCode::OK);
+    assert_eq!(read_json(sync_again).await["processed"], 0);
+
+    // 4. DELETE record-only on `task_gone` -> removes DB row without calling Transmission
+    let del_record_only = req_raw(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/downloads/{}", task_gone.id),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(del_record_only.status(), StatusCode::OK);
+    let del_record_json = read_json(del_record_only).await;
+    assert_eq!(del_record_json["ok"], true);
+    assert_eq!(del_record_json["removed_from_downloader"], false);
+    assert!(state.db.get_download_task(task_gone.id).await.unwrap().is_none());
+    assert!(tr_state.removed_calls.lock().await.is_empty());
+
+    // 5. DELETE with `delete_torrent=true&delete_data=true` on `task_present`
+    //    -> calls Transmission `torrent-remove` with delete-local-data=true, removes DB row,
+    //       and resets S01E02 back to `missing`.
+    let del_with_tr = req_raw(
+        &app,
+        Method::DELETE,
+        &format!(
+            "/api/v1/downloads/{}?delete_torrent=true&delete_data=true",
+            task_present.id
+        ),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(del_with_tr.status(), StatusCode::OK);
+    let del_tr_json = read_json(del_with_tr).await;
+    assert_eq!(del_tr_json["ok"], true);
+    assert_eq!(del_tr_json["removed_from_downloader"], true);
+    assert!(state.db.get_download_task(task_present.id).await.unwrap().is_none());
+    assert!(tr_state.torrents.read().await.is_empty());
+    let calls = tr_state.removed_calls.lock().await;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, vec![hash_present.to_string()]);
+    assert!(calls[0].1);
+
+    let sub_after_del = state.db.get_subscription(sub.id).await.unwrap().unwrap();
+    assert_eq!(sub_after_del.episodes[1].status, "missing");
+    assert_eq!(sub_after_del.episodes[1].download_task_id, None);
+
+    // 6. Deleting nonexistent task returns 404
+    let del_404 = req_raw(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/downloads/{}", task_present.id),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(del_404.status(), StatusCode::NOT_FOUND);
+
+    // 7. Transmission local filesystem error (error=3) at 100% surfaces real TR error
+    //    instead of falsely scanning disk and reporting "未找到可整理的视频文件";
+    //    and a torrent saved outside Transmission's session download-dir fails explicitly
+    //    without same-path compatibility fallback.
+    let hash_local_err = "3333333333333333333333333333333333333333";
+    let hash_outside_root = "4444444444444444444444444444444444444444";
+
+    let task_local_err = state
+        .db
+        .upsert_download_task(&UpsertDownloadTaskInput {
+            downloader_id: dl_id,
+            info_hash: hash_local_err.to_string(),
+            site_id: None,
+            site_torrent_id: None,
+            tmdb_id: None,
+            media_type: Some("movie".to_string()),
+            subscription_id: None,
+            title: "Deep.In.The.Heart.2014".to_string(),
+            save_path: "/data/download".to_string(),
+            total_size_bytes: 2_930_000_000,
+            source: "app".to_string(),
+            status: "downloading".to_string(),
+            error_msg: None,
+        })
+        .await
+        .unwrap();
+
+    let task_outside = state
+        .db
+        .upsert_download_task(&UpsertDownloadTaskInput {
+            downloader_id: dl_id,
+            info_hash: hash_outside_root.to_string(),
+            site_id: None,
+            site_torrent_id: None,
+            tmdb_id: None,
+            media_type: Some("movie".to_string()),
+            subscription_id: None,
+            title: "Outside.Root.2025".to_string(),
+            save_path: "/data/download".to_string(),
+            total_size_bytes: 1_500_000_000,
+            source: "app".to_string(),
+            status: "downloading".to_string(),
+            error_msg: None,
+        })
+        .await
+        .unwrap();
+
+    {
+        let mut guard = tr_state.torrents.write().await;
+        guard.push(json!({
+            "id": 2,
+            "hashString": hash_local_err,
+            "name": "Deep.In.The.Heart.2014",
+            "downloadDir": "/download1",
+            "labels": ["kine"],
+            "percentDone": 1.0,
+            "totalSize": 2_930_000_000_u64,
+            "isFinished": false,
+            "leftUntilDone": 0,
+            "error": 3,
+            "errorString": "Couldn't move '/download1/incomplete' to '/data/download': Permission denied (13)"
+        }));
+        guard.push(json!({
+            "id": 3,
+            "hashString": hash_outside_root,
+            "name": "Outside.Root.2025",
+            "downloadDir": "/data/download",
+            "labels": ["kine"],
+            "percentDone": 1.0,
+            "totalSize": 1_500_000_000_u64,
+            "isFinished": true,
+            "leftUntilDone": 0,
+            "error": 0,
+            "errorString": ""
+        }));
+    }
+
+    let sync_err_res = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/downloads/sync",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(sync_err_res.status(), StatusCode::OK);
+    assert_eq!(read_json(sync_err_res).await["processed"], 2);
+
+    let got_local_err = state
+        .db
+        .get_download_task(task_local_err.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(got_local_err.status, "failed");
+    assert!(
+        got_local_err
+            .error_msg
+            .as_deref()
+            .unwrap_or("")
+            .contains("Permission denied (13)"),
+        "expected Transmission local error to be surfaced, got: {:?}",
+        got_local_err.error_msg
+    );
+
+    let got_outside = state
+        .db
+        .get_download_task(task_outside.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(got_outside.status, "failed");
+    assert!(
+        got_outside
+            .error_msg
+            .as_deref()
+            .unwrap_or("")
+            .contains("不在 Transmission 默认下载目录 '/download1' 下"),
+        "expected strict rebase rejection without same-path fallback, got: {:?}",
+        got_outside.error_msg
+    );
+
+    tr_srv.abort();
 }

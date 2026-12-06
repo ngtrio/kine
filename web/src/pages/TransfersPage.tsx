@@ -14,6 +14,7 @@ import {
   FolderGit2,
   RefreshCw,
   Search,
+  Trash2,
   Wrench,
 } from "lucide-react";
 import {
@@ -24,6 +25,7 @@ import {
   type TmdbSearchResult,
 } from "../api/client";
 import { Badge } from "../components/Badge";
+import { Modal } from "../components/Modal";
 import {
   downloadStatusMeta,
   extractErrorMessage,
@@ -47,6 +49,10 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
   const [activeTab, setActiveTab] = useState<TransfersTab>(initialTab);
   const [transferStatusFilter, setTransferStatusFilter] = useState<string>("all");
   const [banner, setBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DownloadTask | null>(null);
+  const [deleteTorrent, setDeleteTorrent] = useState<boolean>(false);
+  const [deleteData, setDeleteData] = useState<boolean>(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -93,6 +99,79 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
     for (const d of downloaders) map.set(d.id, d.name);
     return map;
   }, [downloaders]);
+
+  const syncDownloadsMutation = useMutation({
+    mutationFn: api.syncDownloads,
+    onSuccess: async (res) => {
+      await Promise.all([
+        refetchDownloads(),
+        refetchTransfers(),
+        refetchPending(),
+        queryClient.invalidateQueries({ queryKey: ["subscriptions"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+      ]);
+      if (res.processed > 0) {
+        setBanner({
+          ok: true,
+          text: `已与 Transmission 同步状态：更新 ${res.processed} 条任务`,
+        });
+      }
+    },
+    onError: (err) => {
+      setBanner({ ok: false, text: extractErrorMessage(err, "同步 Transmission 状态失败") });
+    },
+  });
+
+  const deleteDownloadMutation = useMutation({
+    mutationFn: ({
+      task,
+      removeTorrent,
+      removeData,
+    }: {
+      task: DownloadTask;
+      removeTorrent: boolean;
+      removeData: boolean;
+    }) =>
+      api.deleteDownload(task.id, {
+        delete_torrent: removeTorrent,
+        delete_data: removeData,
+      }),
+    onSuccess: async (res, vars) => {
+      setDeleteTarget(null);
+      setDeleteError(null);
+      const suffix = vars.removeData
+        ? "（已同步移除 Transmission 种子与本地文件）"
+        : res.removed_from_downloader
+          ? "（已同步从 Transmission 移除种子）"
+          : "（仅移除 Kine 任务记录）";
+      setBanner({
+        ok: true,
+        text: `已删除下载任务「${vars.task.title}」${suffix}`,
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["downloads"] }),
+        queryClient.invalidateQueries({ queryKey: ["subscriptions"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+      ]);
+    },
+    onError: (err) => {
+      setDeleteError(extractErrorMessage(err, "删除下载任务失败"));
+    },
+  });
+
+  const openDeleteModal = (task: DownloadTask) => {
+    const isActive = task.status === "queued" || task.status === "downloading";
+    setDeleteTarget(task);
+    setDeleteTorrent(isActive);
+    setDeleteData(false);
+    setDeleteError(null);
+  };
+
+  const closeDeleteModal = () => {
+    if (deleteDownloadMutation.isPending) return;
+    setDeleteTarget(null);
+    setDeleteError(null);
+  };
 
   const downloadColumns = useMemo(
     () => [
@@ -178,6 +257,23 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
                 </div>
               )}
             </div>
+          );
+        },
+      }),
+      downloadColumnHelper.display({
+        id: "actions",
+        header: "操作",
+        cell: (info) => {
+          const task = info.row.original;
+          return (
+            <button
+              type="button"
+              onClick={() => openDeleteModal(task)}
+              title="删除下载任务"
+              className="rounded border border-kine-line/14 p-1.5 text-kine-muted transition hover:border-kine-crimson hover:text-kine-crimson-text"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
           );
         },
       }),
@@ -297,15 +393,17 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
 
         <button
           type="button"
+          disabled={syncDownloadsMutation.isPending}
           onClick={() => {
-            refetchDownloads();
-            refetchTransfers();
-            refetchPending();
+            setBanner(null);
+            syncDownloadsMutation.mutate();
           }}
           className="kine-btn-ghost py-2"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${downloadsFetching ? "animate-spin" : ""}`} />
-          刷新队列
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${downloadsFetching || syncDownloadsMutation.isPending ? "animate-spin" : ""}`}
+          />
+          {syncDownloadsMutation.isPending ? "同步中..." : "刷新队列"}
         </button>
       </div>
 
@@ -414,7 +512,7 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
                 <tbody className="divide-y divide-kine-line/8">
                   {downloadTable.getRowModel().rows.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-5 py-12 text-center text-xs text-kine-muted">
+                      <td colSpan={7} className="px-5 py-12 text-center text-xs text-kine-muted">
                         暂无下载任务，可在「发现与选种」页一键推送至 Transmission
                       </td>
                     </tr>
@@ -540,6 +638,105 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
           )}
         </div>
       )}
+
+      {/* Delete Download Task Modal */}
+      <Modal
+        open={deleteTarget !== null}
+        onClose={closeDeleteModal}
+        title="删除下载任务"
+        subtitle="可选择仅移除 Kine 任务记录，或同步从 Transmission 移除对应种子"
+        maxWidthClass="max-w-lg"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={deleteDownloadMutation.isPending}
+              onClick={closeDeleteModal}
+              className="kine-btn-ghost px-4 py-2"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={deleteDownloadMutation.isPending || !deleteTarget}
+              onClick={() => {
+                if (!deleteTarget) return;
+                setDeleteError(null);
+                deleteDownloadMutation.mutate({
+                  task: deleteTarget,
+                  removeTorrent: deleteTorrent,
+                  removeData: deleteTorrent && deleteData,
+                });
+              }}
+              className="inline-flex items-center gap-1.5 rounded bg-kine-crimson px-4 py-2 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {deleteDownloadMutation.isPending ? "删除中..." : "确认删除"}
+            </button>
+          </>
+        }
+      >
+        {deleteTarget && (
+          <div className="space-y-4">
+            {deleteError && (
+              <div className="rounded border border-kine-crimson/40 bg-kine-crimson/12 px-3.5 py-2 text-xs text-kine-crimson-text">
+                {deleteError}
+              </div>
+            )}
+
+            <div className="rounded border border-kine-line/12 bg-kine-dock px-3.5 py-2.5">
+              <div className="font-tech break-all text-xs text-kine-ink">{deleteTarget.title}</div>
+              <div className="mt-1 flex flex-wrap items-center gap-2 font-tech text-[10px] text-kine-muted">
+                <span>Hash: {deleteTarget.info_hash.slice(0, 16)}</span>
+                <span>·</span>
+                <span>
+                  {downloaderMap.get(deleteTarget.downloader_id) ?? `实例 #${deleteTarget.downloader_id}`}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-2.5 text-xs text-kine-body">
+              <label className="flex cursor-pointer items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  checked={deleteTorrent}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setDeleteTorrent(checked);
+                    if (!checked) setDeleteData(false);
+                  }}
+                  className="mt-0.5 h-3.5 w-3.5 accent-kine-accent"
+                />
+                <span>
+                  <span className="font-medium text-kine-ink">同时从 Transmission 移除种子</span>
+                  <span className="mt-0.5 block text-[11px] text-kine-muted">
+                    若你已在 Transmission 中手动删过该种子，取消勾选即可直接清理 Kine 记录
+                  </span>
+                </span>
+              </label>
+
+              {deleteTorrent && (
+                <label className="ml-6 flex cursor-pointer items-start gap-2.5 rounded border border-kine-crimson/25 bg-kine-crimson/8 px-3 py-2">
+                  <input
+                    type="checkbox"
+                    checked={deleteData}
+                    onChange={(e) => setDeleteData(e.target.checked)}
+                    className="mt-0.5 h-3.5 w-3.5 accent-kine-crimson"
+                  />
+                  <span>
+                    <span className="font-medium text-kine-crimson-text">
+                      同时删除本地已下载文件
+                    </span>
+                    <span className="mt-0.5 block text-[11px] text-kine-muted">
+                      谨慎勾选：会物理删除磁盘中的下载文件（若已硬链接入库，Emby 媒体库硬链接不受影响）
+                    </span>
+                  </span>
+                </label>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

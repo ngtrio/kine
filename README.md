@@ -16,7 +16,7 @@
 * **电影与剧集订阅追更**
   * 基于 TMDB 元数据逐集追踪状态（`Emby 已有` / `已硬链` / `下载中` / `缺失`），Emby 查库防重。
 * **Transmission 联动与零拷贝同盘硬链**
-  * 支持多台 Transmission JSON-RPC 实例；自动接管带 `kine` 标签或监控目录前缀的手动下载任务。
+  * 支持多台 Transmission JSON-RPC 实例；自动接管带 `kine` 标签的手动下载任务。
   * 自动同盘硬链接重命名（带 `[tmdbid=xxx]`）、外挂字幕跟随、Emby 局部刷新；低置信度片名进入待人工确认队列。
 * **内置 CookieCloud 服务端 & 静态加密**
   * 内置 `/cookiecloud/*` 路由，支持浏览器 CookieCloud 插件直推（加密算法选 `aes-128-cbc-fixed`，支持 gzip 压缩）或对接外部服务，自动同步 NexusPHP Cookie 并提取 Passkey。

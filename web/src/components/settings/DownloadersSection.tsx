@@ -28,7 +28,6 @@ interface DownloaderFormState {
   clear_password: boolean;
   default_download_dir: string;
   managed_label: string;
-  watch_dir_prefix: string;
   is_default: boolean;
   enabled: boolean;
 }
@@ -39,9 +38,8 @@ const DEFAULT_FORM: DownloaderFormState = {
   username: "",
   password: "",
   clear_password: false,
-  default_download_dir: "/data/downloads",
+  default_download_dir: "/data/download",
   managed_label: "kine",
-  watch_dir_prefix: "/data/downloads",
   is_default: true,
   enabled: true,
 };
@@ -95,7 +93,6 @@ export function DownloadersSection() {
           username: form.username.trim() || null,
           default_download_dir: downloadDir,
           managed_label: form.managed_label.trim() || "kine",
-          watch_dir_prefix: form.watch_dir_prefix.trim() || null,
           is_default: form.is_default,
           enabled: form.enabled,
         };
@@ -110,7 +107,6 @@ export function DownloadersSection() {
         username: form.username.trim(),
         default_download_dir: downloadDir,
         managed_label: form.managed_label.trim() || "kine",
-        watch_dir_prefix: form.watch_dir_prefix.trim(),
         is_default: form.is_default,
         enabled: form.enabled,
       };
@@ -163,7 +159,6 @@ export function DownloadersSection() {
       clear_password: false,
       default_download_dir: dl.default_download_dir,
       managed_label: dl.managed_label || "kine",
-      watch_dir_prefix: dl.watch_dir_prefix ?? "",
       is_default: dl.is_default,
       enabled: dl.enabled,
     });
@@ -177,8 +172,8 @@ export function DownloadersSection() {
         <div>
           <h3 className="font-editorial text-lg text-kine-ink">Transmission 下载器多实例管理</h3>
           <p className="text-xs text-kine-muted">
-            支持多台 NAS / Transmission JSON-RPC 实例；含接管标签（默认{" "}
-            <code className="font-tech text-kine-accent-text">kine</code>）与监控目录前缀
+            支持多台 NAS / Transmission JSON-RPC 实例；自动接管带接管标签（默认{" "}
+            <code className="font-tech text-kine-accent-text">kine</code>）的已完成任务
           </p>
         </div>
         <button type="button" onClick={openCreate} className="kine-btn-primary py-2">
@@ -294,10 +289,10 @@ export function DownloadersSection() {
                     </div>
                   </div>
 
-                  <div className="grid gap-2.5 rounded border border-kine-line/8 bg-kine-bg p-3 text-xs sm:grid-cols-2">
+                  <div className="grid gap-2.5 rounded border border-kine-line/8 bg-kine-bg p-3 text-xs sm:grid-cols-3">
                     <div>
                       <span className="font-tech text-[10px] uppercase text-kine-faint">
-                        默认下载目录
+                        Kine 本地下载目录
                       </span>
                       <div
                         className="mt-0.5 truncate font-tech text-kine-body"
@@ -311,17 +306,6 @@ export function DownloadersSection() {
                         接管标签
                       </span>
                       <div className="mt-0.5 font-tech text-kine-accent">{dl.managed_label}</div>
-                    </div>
-                    <div>
-                      <span className="font-tech text-[10px] uppercase text-kine-faint">
-                        监控目录前缀
-                      </span>
-                      <div
-                        className="mt-0.5 truncate font-tech text-kine-secondary"
-                        title={dl.watch_dir_prefix ?? ""}
-                      >
-                        {dl.watch_dir_prefix || "（未设置，仅按标签接管）"}
-                      </div>
                     </div>
                     <div>
                       <span className="font-tech text-[10px] uppercase text-kine-faint">
@@ -440,39 +424,33 @@ export function DownloadersSection() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-kine-secondary">默认下载目录（容器内路径）</label>
+            <label className="mb-1 block text-xs text-kine-secondary">
+              Kine 本地下载目录（Kine 容器内路径）
+            </label>
             <input
               type="text"
-              placeholder="/data/downloads"
+              placeholder="/data/download"
               value={form.default_download_dir}
               onChange={(e) => setForm({ ...form, default_download_dir: e.target.value })}
               className="kine-input font-tech text-xs"
             />
+            <p className="mt-1 text-[11px] text-kine-muted">
+              只需填写 Kine 容器看到的下载根目录（与 Transmission 默认下载目录对应宿主机同一目录即可）；推种时由 Transmission 自行保存到其默认目录，整理时自动按相对子路径换算。
+            </p>
           </div>
 
-          <div className="grid gap-3.5 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs text-kine-secondary">接管标签（默认 kine）</label>
-              <input
-                type="text"
-                placeholder="kine"
-                value={form.managed_label}
-                onChange={(e) => setForm({ ...form, managed_label: e.target.value })}
-                className="kine-input font-tech text-xs"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-kine-secondary">
-                监控目录前缀（watch_dir_prefix，可选）
-              </label>
-              <input
-                type="text"
-                placeholder="/data/downloads/pt"
-                value={form.watch_dir_prefix}
-                onChange={(e) => setForm({ ...form, watch_dir_prefix: e.target.value })}
-                className="kine-input font-tech text-xs"
-              />
-            </div>
+          <div>
+            <label className="mb-1 block text-xs text-kine-secondary">接管标签（默认 kine）</label>
+            <input
+              type="text"
+              placeholder="kine"
+              value={form.managed_label}
+              onChange={(e) => setForm({ ...form, managed_label: e.target.value })}
+              className="kine-input font-tech text-xs"
+            />
+            <p className="mt-1 text-[11px] text-kine-muted">
+              手动添加到 Transmission 的种子，只要打上该标签并在完成后位于默认下载目录下，就会自动接管整理。
+            </p>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">

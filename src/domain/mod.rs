@@ -103,6 +103,8 @@ pub struct DownloaderTorrent {
     pub percent_done: f64,
     pub total_size: u64,
     pub is_finished: bool,
+    #[serde(default)]
+    pub local_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -137,9 +139,11 @@ pub trait Indexer: Send + Sync {
 #[async_trait]
 pub trait Downloader: Send + Sync {
     fn id(&self) -> i64;
+    async fn default_download_dir(&self) -> AppResult<String>;
     async fn add_torrent(&self, req: AddTorrentRequest) -> AppResult<String>;
     async fn list_torrents(&self) -> AppResult<Vec<DownloaderTorrent>>;
     async fn get_torrent_files(&self, hash: &str) -> AppResult<Vec<TorrentFileInfo>>;
+    async fn remove_torrent(&self, hash: &str, delete_local_data: bool) -> AppResult<()>;
 }
 
 #[async_trait]

@@ -192,6 +192,28 @@ impl Downloader for TransmissionClient {
         self.id
     }
 
+    async fn default_download_dir(&self) -> AppResult<String> {
+        let args = self
+            .call(
+                "session-get",
+                json!({
+                    "fields": ["download-dir"]
+                }),
+            )
+            .await?;
+
+        args.get("download-dir")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                AppError::Internal(anyhow::anyhow!(
+                    "Transmission session-get response missing download-dir"
+                ))
+            })
+    }
+
     async fn add_torrent(&self, req: AddTorrentRequest) -> AppResult<String> {
         if req.torrent_bytes.is_empty() {
             return Err(AppError::BadRequest(
@@ -260,7 +282,9 @@ impl Downloader for TransmissionClient {
                         "percentDone",
                         "totalSize",
                         "isFinished",
-                        "leftUntilDone"
+                        "leftUntilDone",
+                        "error",
+                        "errorString"
                     ]
                 }),
             )
@@ -276,8 +300,21 @@ impl Downloader for TransmissionClient {
             .torrents
             .into_iter()
             .map(|t| {
-                let is_complete =
-                    (t.percent_done >= 1.0 && t.left_until_done.unwrap_or(0) == 0) || t.is_finished;
+                // Transmission RPC `error` enum:
+                // 0 = OK, 1 = tracker warning, 2 = tracker error, 3 = local filesystem error.
+                let local_error = if t.error == 3 {
+                    let msg = t.error_string.trim();
+                    Some(if msg.is_empty() {
+                        "Transmission local filesystem error".to_string()
+                    } else {
+                        msg.to_string()
+                    })
+                } else {
+                    None
+                };
+                let is_complete = local_error.is_none()
+                    && ((t.percent_done >= 1.0 && t.left_until_done.unwrap_or(0) == 0)
+                        || t.is_finished);
                 DownloaderTorrent {
                     info_hash: t.hash_string.to_ascii_lowercase(),
                     name: t.name,
@@ -286,6 +323,7 @@ impl Downloader for TransmissionClient {
                     percent_done: t.percent_done,
                     total_size: t.total_size,
                     is_finished: is_complete,
+                    local_error,
                 }
             })
             .collect())
@@ -322,40 +360,68 @@ impl Downloader for TransmissionClient {
             })
             .collect())
     }
+
+    async fn remove_torrent(&self, hash: &str, delete_local_data: bool) -> AppResult<()> {
+        let target_hash = hash.trim().to_ascii_lowercase();
+        if target_hash.is_empty() {
+            return Ok(());
+        }
+        self.call(
+            "torrent-remove",
+            json!({
+                "ids": [target_hash],
+                "delete-local-data": delete_local_data,
+            }),
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+/// Rebase a Transmission-reported `downloadDir` into Kine's local filesystem by stripping
+/// Transmission's `session.download-dir` root and joining the relative subpath onto
+/// Kine's configured `local_download_dir`.
+///
+/// Returns `None` when `remote_torrent_dir` is outside `remote_session_root`.
+pub fn rebase_remote_download_dir(
+    remote_torrent_dir: &str,
+    remote_session_root: &str,
+    local_download_dir: &str,
+) -> Option<String> {
+    let remote_dir = Path::new(remote_torrent_dir.trim());
+    let remote_root = Path::new(remote_session_root.trim());
+    let local_root = Path::new(local_download_dir.trim());
+
+    if remote_dir.as_os_str().is_empty()
+        || remote_root.as_os_str().is_empty()
+        || local_root.as_os_str().is_empty()
+    {
+        return None;
+    }
+
+    let rel = remote_dir.strip_prefix(remote_root).ok()?;
+    let mapped = if rel.as_os_str().is_empty() {
+        local_root.to_path_buf()
+    } else {
+        local_root.join(rel)
+    };
+    Some(mapped.to_string_lossy().to_string())
 }
 
 /// Determine whether a torrent not originally pushed by Kine qualifies for automatic manual takeover.
-/// Matches when the torrent is completed AND either:
-/// - its labels contain `managed_label` (case-insensitive), OR
-/// - its `download_dir` is inside `watch_dir_prefix` (segment-aware path prefix check).
-pub fn should_takeover(
-    torrent: &DownloaderTorrent,
-    managed_label: &str,
-    watch_dir_prefix: Option<&str>,
-) -> bool {
-    if !torrent.is_finished && torrent.percent_done < 1.0 {
+/// Matches when the torrent is completed without local errors AND its labels contain
+/// `managed_label` (case-insensitive).
+pub fn should_takeover(torrent: &DownloaderTorrent, managed_label: &str) -> bool {
+    if torrent.local_error.is_some() || (!torrent.is_finished && torrent.percent_done < 1.0) {
         return false;
     }
 
     let label = managed_label.trim();
-    if !label.is_empty()
+    !label.is_empty()
         && torrent
             .labels
             .iter()
             .any(|l| l.trim().eq_ignore_ascii_case(label))
-    {
-        return true;
-    }
-
-    if let Some(prefix) = watch_dir_prefix.map(str::trim).filter(|s| !s.is_empty()) {
-        let dl_path = Path::new(torrent.download_dir.trim());
-        let watch_path = Path::new(prefix);
-        if dl_path.starts_with(watch_path) {
-            return true;
-        }
-    }
-
-    false
 }
 
 #[derive(Debug, Deserialize)]
@@ -388,6 +454,10 @@ struct RawTorrent {
     is_finished: bool,
     #[serde(rename = "leftUntilDone", default)]
     left_until_done: Option<u64>,
+    #[serde(default)]
+    error: i64,
+    #[serde(rename = "errorString", default)]
+    error_string: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -438,6 +508,7 @@ mod tests {
         expected_sid: String,
         handshake_count: Arc<AtomicUsize>,
         seen_labels: Arc<RwLock<Vec<String>>>,
+        removed: Arc<RwLock<Vec<(String, bool)>>>,
     }
 
     async fn mock_rpc(
@@ -499,6 +570,23 @@ mod tests {
                 "arguments": {}
             }))
             .into_response(),
+            "torrent-remove" => {
+                let delete_local = body
+                    .pointer("/arguments/delete-local-data")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if let Some(ids) = body.pointer("/arguments/ids").and_then(Value::as_array) {
+                    let mut guard = state.removed.write().await;
+                    for id in ids.iter().filter_map(Value::as_str) {
+                        guard.push((id.to_string(), delete_local));
+                    }
+                }
+                Json(json!({
+                    "result": "success",
+                    "arguments": {}
+                }))
+                .into_response()
+            }
             "torrent-get" => {
                 if body.pointer("/arguments/ids").is_some() {
                     Json(json!({
@@ -557,6 +645,7 @@ mod tests {
             expected_sid: "test-session-token-123".to_string(),
             handshake_count: Arc::new(AtomicUsize::new(0)),
             seen_labels: Arc::new(RwLock::new(Vec::new())),
+            removed: Arc::new(RwLock::new(Vec::new())),
         };
         let app = Router::new()
             .route("/transmission/rpc", post(mock_rpc))
@@ -579,6 +668,10 @@ mod tests {
         let info = client.test_connection().await.unwrap();
         assert_eq!(info.version, "4.0.5 (a6fe2a64aa)");
         assert_eq!(info.rpc_version, Some(17));
+        assert_eq!(state.handshake_count.load(Ordering::SeqCst), 1);
+
+        let default_dir = client.default_download_dir().await.unwrap();
+        assert_eq!(default_dir, "/data/downloads");
         assert_eq!(state.handshake_count.load(Ordering::SeqCst), 1);
 
         // Subsequent calls reuse cached session id (no extra 409)
@@ -604,38 +697,87 @@ mod tests {
         assert_eq!(files.len(), 2);
         assert_eq!(files[0].length, 15_000_000_000);
         assert_eq!(files[1].relative_path, "Inception.2010/Inception.2010.2160p.chs.srt");
+
+        client.remove_torrent(&hash, true).await.unwrap();
+        assert_eq!(
+            *state.removed.read().await,
+            vec![(hash, true)]
+        );
     }
 
     #[test]
-    fn manual_takeover_detection_label_and_watch_dir() {
+    fn rebases_remote_download_dir_strictly_from_session_root() {
+        assert_eq!(
+            rebase_remote_download_dir("/download1", "/download1", "/data/download").as_deref(),
+            Some("/data/download")
+        );
+        assert_eq!(
+            rebase_remote_download_dir("/download1/", "/download1", "/data/download").as_deref(),
+            Some("/data/download")
+        );
+        assert_eq!(
+            rebase_remote_download_dir("/download1/movies/4k", "/download1/", "/data/download")
+                .as_deref(),
+            Some("/data/download/movies/4k")
+        );
+        assert_eq!(
+            rebase_remote_download_dir(
+                "/data/download/movies",
+                "/data/download",
+                "/data/download"
+            )
+            .as_deref(),
+            Some("/data/download/movies")
+        );
+        // Segment-aware: `/download10` must NOT match `/download1`
+        assert_eq!(
+            rebase_remote_download_dir("/download10/movies", "/download1", "/data/download"),
+            None
+        );
+        // Outside session root: strictly rejected (no same-path compat fallback)
+        assert_eq!(
+            rebase_remote_download_dir("/data/download", "/download1", "/data/download"),
+            None
+        );
+        assert_eq!(
+            rebase_remote_download_dir("", "/download1", "/data/download"),
+            None
+        );
+    }
+
+    #[test]
+    fn manual_takeover_detection_by_managed_label() {
         let base = DownloaderTorrent {
             info_hash: "abc".to_string(),
             name: "Movie".to_string(),
-            download_dir: "/data/downloads/manual".to_string(),
+            download_dir: "/download1/manual".to_string(),
             labels: vec![],
             percent_done: 1.0,
             total_size: 1000,
             is_finished: true,
+            local_error: None,
         };
 
-        // Neither label nor watch dir matches
-        assert!(!should_takeover(&base, "kine", Some("/data/downloads/auto")));
-
-        // Watch dir matches (path segment aware)
-        assert!(should_takeover(&base, "kine", Some("/data/downloads/manual")));
-        assert!(should_takeover(&base, "kine", Some("/data/downloads")));
-        assert!(!should_takeover(&base, "kine", Some("/data/downloads/man")));
+        // Unlabeled completed torrents are ignored
+        assert!(!should_takeover(&base, "kine"));
 
         // Label matches (case-insensitive)
         let mut with_label = base.clone();
         with_label.labels = vec!["Kine".to_string()];
-        assert!(should_takeover(&with_label, "kine", None));
+        assert!(should_takeover(&with_label, "kine"));
+        assert!(!should_takeover(&with_label, "other"));
+        assert!(!should_takeover(&with_label, ""));
+
+        // Local error blocks takeover even at 100%
+        let mut with_local_err = with_label.clone();
+        with_local_err.local_error = Some("Permission denied (13)".to_string());
+        assert!(!should_takeover(&with_local_err, "kine"));
 
         // Incomplete torrent is never taken over
         let mut incomplete = with_label;
         incomplete.percent_done = 0.8;
         incomplete.is_finished = false;
-        assert!(!should_takeover(&incomplete, "kine", Some("/data/downloads")));
+        assert!(!should_takeover(&incomplete, "kine"));
     }
 
     #[tokio::test]
