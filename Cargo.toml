@@ -3,6 +3,7 @@ name = "kine"
 version = "0.1.0"
 edition = "2024"
 description = "Lightweight self-hosted PT media automation tool in Rust"
+license = "Apache-2.0"
 rust-version = "1.85"
 
 [[bin]]

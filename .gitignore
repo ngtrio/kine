@@ -4,6 +4,7 @@ Cargo.lock.bak
 .env.*
 /kine.toml
 /data
+/docs
 *.db
 *.db-shm
 *.db-wal
