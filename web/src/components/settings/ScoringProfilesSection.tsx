@@ -178,30 +178,26 @@ export function ScoringProfilesSection() {
   };
 
   if (isLoading) {
-    return <div className="text-sm text-slate-400">正在加载选种打分档位...</div>;
+    return <div className="py-8 font-tech text-xs text-kine-muted">LOADING SCORING PROFILES...</div>;
   }
   if (error) {
     return (
-      <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-300">
+      <div className="rounded border border-kine-crimson/40 bg-kine-crimson/12 p-4 text-xs text-kine-crimson-text">
         加载打分档位失败：{extractErrorMessage(error)}
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-base font-medium text-white">选种硬过滤与加权打分档位</h3>
-          <p className="text-xs text-slate-400">
+          <h3 className="font-editorial text-lg text-kine-ink">选种硬过滤与加权打分档位</h3>
+          <p className="text-xs text-kine-muted">
             Stage 1 硬过滤先剔除不达标种子，Stage 2 对通过项进行多维度打分并生成 ScoreBreakdown
           </p>
         </div>
-        <button
-          type="button"
-          onClick={startNewProfile}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-indigo-500"
-        >
+        <button type="button" onClick={startNewProfile} className="kine-btn-primary py-2">
           <Plus className="h-4 w-4" />
           新建打分档位
         </button>
@@ -209,10 +205,10 @@ export function ScoringProfilesSection() {
 
       {banner && (
         <div
-          className={`flex items-center justify-between rounded-lg border px-4 py-2.5 text-xs ${
+          className={`flex items-center justify-between rounded border px-4 py-2.5 text-xs ${
             banner.ok
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-              : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+              ? "border-kine-sage/35 bg-kine-sage/10 text-kine-sage-text"
+              : "border-kine-crimson/40 bg-kine-crimson/12 text-kine-crimson-text"
           }`}
         >
           <span className="inline-flex items-center gap-1.5">
@@ -222,7 +218,7 @@ export function ScoringProfilesSection() {
           <button
             type="button"
             onClick={() => setBanner(null)}
-            className="text-slate-400 hover:text-white"
+            className="font-tech text-[10px] text-kine-secondary hover:text-kine-ink"
           >
             关闭
           </button>
@@ -242,21 +238,21 @@ export function ScoringProfilesSection() {
                   setBanner(null);
                   loadProfileIntoForm(p);
                 }}
-                className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-3 text-left transition ${
+                className={`flex w-full items-center justify-between rounded border px-3.5 py-3 text-left transition ${
                   active
-                    ? "border-indigo-500/60 bg-indigo-500/10 text-white"
-                    : "border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700"
+                    ? "border-kine-accent/60 bg-kine-surface-active text-kine-ink"
+                    : "border-kine-line/10 bg-kine-surface text-kine-secondary hover:border-kine-line/25"
                 }`}
               >
                 <div className="min-w-0">
                   <div className="truncate text-sm font-medium">{p.name}</div>
-                  <div className="mt-0.5 text-[11px] text-slate-500">
-                    {p.hard_filters.free_only ? "仅限 Free · " : ""}
+                  <div className="mt-0.5 font-tech text-[10px] text-kine-muted">
+                    {p.hard_filters.free_only ? "仅限 FREE · " : ""}
                     {p.hard_filters.exclude_hr ? "排 HR" : "允许 HR"}
                   </div>
                 </div>
                 {p.is_default && (
-                  <Badge className="shrink-0 bg-indigo-500/20 text-indigo-300 ring-indigo-500/35">
+                  <Badge className="shrink-0 bg-kine-accent/18 text-kine-accent-text ring-kine-accent/40">
                     <Star className="h-2.5 w-2.5" /> 默认
                   </Badge>
                 )}
@@ -264,7 +260,7 @@ export function ScoringProfilesSection() {
             );
           })}
           {selectedId === "new" && (
-            <div className="rounded-xl border border-dashed border-indigo-500/60 bg-indigo-500/10 px-3.5 py-3 text-sm font-medium text-indigo-200">
+            <div className="rounded border border-dashed border-kine-accent/60 bg-kine-surface-active px-3.5 py-3 text-sm font-medium text-kine-accent-text">
               + 正在新建档位
             </div>
           )}
@@ -272,16 +268,16 @@ export function ScoringProfilesSection() {
 
         {/* Right editor form */}
         <form
-          className="space-y-5 rounded-xl border border-slate-800 bg-slate-900/75 p-5 lg:col-span-9"
+          className="space-y-5 rounded border border-kine-line/12 bg-kine-surface p-5 lg:col-span-9"
           onSubmit={(e) => {
             e.preventDefault();
             setBanner(null);
             saveMutation.mutate();
           }}
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
-            <div className="flex items-center gap-2 text-sm font-semibold text-white">
-              <SlidersHorizontal className="h-4 w-4 text-indigo-400" />
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-kine-line/10 pb-4">
+            <div className="flex items-center gap-2 font-editorial text-base text-kine-ink">
+              <SlidersHorizontal className="h-4 w-4 text-kine-accent" />
               {selectedId === "new" ? "新建打分档位" : `编辑档位：${name}`}
             </div>
             <div className="flex items-center gap-2">
@@ -294,7 +290,7 @@ export function ScoringProfilesSection() {
                       deleteMutation.mutate(selectedId);
                     }
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-rose-500 hover:text-rose-300"
+                  className="inline-flex items-center gap-1 rounded border border-kine-line/15 px-3 py-1.5 text-xs text-kine-secondary transition hover:border-kine-crimson hover:text-kine-crimson-text"
                 >
                   <Trash2 className="h-3.5 w-3.5" /> 删除
                 </button>
@@ -302,7 +298,7 @@ export function ScoringProfilesSection() {
               <button
                 type="submit"
                 disabled={saveMutation.isPending}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                className="kine-btn-primary px-4 py-1.5"
               >
                 <Save className="h-3.5 w-3.5" />
                 {saveMutation.isPending ? "保存中..." : "保存档位"}
@@ -313,68 +309,70 @@ export function ScoringProfilesSection() {
           {/* Basic Info */}
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-xs text-slate-300">档位名称</label>
+              <label className="mb-1.5 block text-xs text-kine-secondary">档位名称</label>
               <input
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                className="kine-input"
               />
             </div>
             <div className="flex items-end">
-              <label className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
-                <span className="text-xs text-slate-200">设为系统默认档位</span>
+              <label className="flex w-full cursor-pointer items-center justify-between rounded border border-kine-line/10 bg-kine-bg px-3.5 py-2">
+                <span className="text-xs text-kine-body">设为系统默认档位</span>
                 <input
                   type="checkbox"
                   checked={isDefault}
                   onChange={(e) => setIsDefault(e.target.checked)}
-                  className="h-4 w-4 accent-indigo-500"
+                  className="kine-check"
                 />
               </label>
             </div>
           </div>
 
           {/* Stage 1: Hard Filters */}
-          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/45 p-4">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
-              Stage 1 · 硬过滤条件（不满足则直接淘汰）
+          <div className="space-y-3 rounded border border-kine-line/10 bg-kine-dock p-4">
+            <h4 className="font-tech text-[11px] uppercase tracking-[0.18em] text-kine-accent">
+              STAGE 1 // 硬过滤条件（不满足则直接淘汰）
             </h4>
             <div className="grid gap-2.5 sm:grid-cols-3">
-              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2">
-                <span className="text-xs text-slate-200">排除 H&amp;R 种子</span>
+              <label className="flex cursor-pointer items-center justify-between rounded border border-kine-line/10 bg-kine-surface-2 px-3 py-2">
+                <span className="text-xs text-kine-body">排除 H&amp;R 种子</span>
                 <input
                   type="checkbox"
                   checked={filters.exclude_hr}
                   onChange={(e) => setFilters({ ...filters, exclude_hr: e.target.checked })}
-                  className="h-4 w-4 accent-indigo-500"
+                  className="kine-check"
                 />
               </label>
-              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2">
-                <span className="text-xs text-slate-200">仅限 Free / 2xFree</span>
+              <label className="flex cursor-pointer items-center justify-between rounded border border-kine-line/10 bg-kine-surface-2 px-3 py-2">
+                <span className="text-xs text-kine-body">仅限 Free / 2xFree</span>
                 <input
                   type="checkbox"
                   checked={filters.free_only}
                   onChange={(e) => setFilters({ ...filters, free_only: e.target.checked })}
-                  className="h-4 w-4 accent-indigo-500"
+                  className="kine-check"
                 />
               </label>
-              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2">
-                <span className="text-xs text-slate-200">必须含中文字幕</span>
+              <label className="flex cursor-pointer items-center justify-between rounded border border-kine-line/10 bg-kine-surface-2 px-3 py-2">
+                <span className="text-xs text-kine-body">必须含中文字幕</span>
                 <input
                   type="checkbox"
                   checked={filters.require_chinese_sub}
                   onChange={(e) =>
                     setFilters({ ...filters, require_chinese_sub: e.target.checked })
                   }
-                  className="h-4 w-4 accent-indigo-500"
+                  className="kine-check"
                 />
               </label>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">最少做种数（min_seeders）</label>
+                <label className="mb-1 block text-[11px] text-kine-muted">
+                  最少做种数（min_seeders）
+                </label>
                 <input
                   type="number"
                   min={0}
@@ -382,11 +380,13 @@ export function ScoringProfilesSection() {
                   onChange={(e) =>
                     setFilters({ ...filters, min_seeders: Number(e.target.value) || 0 })
                   }
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="kine-input py-1.5 font-tech text-xs"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">最小体积 GB（留空不限）</label>
+                <label className="mb-1 block text-[11px] text-kine-muted">
+                  最小体积 GB（留空不限）
+                </label>
                 <input
                   type="number"
                   step="0.5"
@@ -394,11 +394,13 @@ export function ScoringProfilesSection() {
                   placeholder="不限"
                   value={minSizeText}
                   onChange={(e) => setMinSizeText(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 placeholder-slate-600 focus:border-indigo-500 focus:outline-none"
+                  className="kine-input py-1.5 font-tech text-xs"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">最大体积 GB（留空不限）</label>
+                <label className="mb-1 block text-[11px] text-kine-muted">
+                  最大体积 GB（留空不限）
+                </label>
                 <input
                   type="number"
                   step="0.5"
@@ -406,52 +408,50 @@ export function ScoringProfilesSection() {
                   placeholder="不限"
                   value={maxSizeText}
                   onChange={(e) => setMaxSizeText(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 placeholder-slate-600 focus:border-indigo-500 focus:outline-none"
+                  className="kine-input py-1.5 font-tech text-xs"
                 />
               </div>
             </div>
 
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">
+              <label className="mb-1 block text-[11px] text-kine-muted">
                 排除关键字（逗号分隔，例如 CAM, TS, TC, HDTS, DVDSCR, HC, REMUX）
               </label>
               <input
                 type="text"
                 value={blockedKeywordsText}
                 onChange={(e) => setBlockedKeywordsText(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                className="kine-input font-tech text-xs"
               />
             </div>
           </div>
 
           {/* Stage 2: Scoring Weights */}
-          <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-950/45 p-4">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
-              Stage 2 · 多维度加权打分权重
+          <div className="space-y-4 rounded border border-kine-line/10 bg-kine-dock p-4">
+            <h4 className="font-tech text-[11px] uppercase tracking-[0.18em] text-kine-sage">
+              STAGE 2 // 多维度加权打分权重
             </h4>
 
-            {/* Resolution */}
             <div>
-              <div className="mb-1.5 text-xs font-medium text-slate-300">分辨率权重</div>
+              <div className="mb-1.5 text-xs font-medium text-kine-secondary">分辨率权重</div>
               <div className="grid gap-3 sm:grid-cols-3">
                 {(["2160p", "1080p", "720p"] as const).map((k) => (
                   <label key={k} className="block">
-                    <span className="mb-1 block font-mono text-[11px] text-slate-400">{k}</span>
+                    <span className="mb-1 block font-tech text-[11px] text-kine-muted">{k}</span>
                     <input
                       type="number"
                       step="1"
                       value={weights.resolution[k] ?? 0}
                       onChange={(e) => setMapWeight("resolution", k, e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                      className="kine-input py-1.5 font-tech text-xs"
                     />
                   </label>
                 ))}
               </div>
             </div>
 
-            {/* Source */}
             <div>
-              <div className="mb-1.5 text-xs font-medium text-slate-300">片源介质权重</div>
+              <div className="mb-1.5 text-xs font-medium text-kine-secondary">片源介质权重</div>
               <div className="grid gap-3 sm:grid-cols-4">
                 {(
                   [
@@ -462,7 +462,7 @@ export function ScoringProfilesSection() {
                   ] as const
                 ).map((item) => (
                   <label key={item.key} className="block">
-                    <span className="mb-1 block font-mono text-[11px] text-slate-400">
+                    <span className="mb-1 block font-tech text-[11px] text-kine-muted">
                       {item.label}
                     </span>
                     <input
@@ -470,16 +470,15 @@ export function ScoringProfilesSection() {
                       step="1"
                       value={weights.source[item.key] ?? 0}
                       onChange={(e) => setMapWeight("source", item.key, e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                      className="kine-input py-1.5 font-tech text-xs"
                     />
                   </label>
                 ))}
               </div>
             </div>
 
-            {/* Promo */}
             <div>
-              <div className="mb-1.5 text-xs font-medium text-slate-300">促销优惠权重</div>
+              <div className="mb-1.5 text-xs font-medium text-kine-secondary">促销优惠权重</div>
               <div className="grid gap-3 sm:grid-cols-4">
                 {(
                   [
@@ -490,7 +489,7 @@ export function ScoringProfilesSection() {
                   ] as const
                 ).map((item) => (
                   <label key={item.key} className="block">
-                    <span className="mb-1 block font-mono text-[11px] text-slate-400">
+                    <span className="mb-1 block font-tech text-[11px] text-kine-muted">
                       {item.label}
                     </span>
                     <input
@@ -498,17 +497,16 @@ export function ScoringProfilesSection() {
                       step="1"
                       value={weights.promo[item.key] ?? 0}
                       onChange={(e) => setMapWeight("promo", item.key, e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                      className="kine-input py-1.5 font-tech text-xs"
                     />
                   </label>
                 ))}
               </div>
             </div>
 
-            {/* HDR & Audio */}
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <div className="mb-1.5 text-xs font-medium text-slate-300">HDR 动态范围</div>
+                <div className="mb-1.5 text-xs font-medium text-kine-secondary">HDR 动态范围</div>
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
@@ -518,7 +516,7 @@ export function ScoringProfilesSection() {
                     ] as const
                   ).map((item) => (
                     <label key={item.key} className="block">
-                      <span className="mb-1 block font-mono text-[11px] text-slate-400">
+                      <span className="mb-1 block font-tech text-[11px] text-kine-muted">
                         {item.label}
                       </span>
                       <input
@@ -526,14 +524,14 @@ export function ScoringProfilesSection() {
                         step="1"
                         value={weights.hdr[item.key] ?? 0}
                         onChange={(e) => setMapWeight("hdr", item.key, e.target.value)}
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                        className="kine-input px-2.5 py-1.5 font-tech text-xs"
                       />
                     </label>
                   ))}
                 </div>
               </div>
               <div>
-                <div className="mb-1.5 text-xs font-medium text-slate-300">全景声 / 次世代音轨</div>
+                <div className="mb-1.5 text-xs font-medium text-kine-secondary">全景声 / 次世代音轨</div>
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
@@ -543,7 +541,7 @@ export function ScoringProfilesSection() {
                     ] as const
                   ).map((item) => (
                     <label key={item.key} className="block">
-                      <span className="mb-1 block font-mono text-[11px] text-slate-400">
+                      <span className="mb-1 block font-tech text-[11px] text-kine-muted">
                         {item.label}
                       </span>
                       <input
@@ -551,7 +549,7 @@ export function ScoringProfilesSection() {
                         step="1"
                         value={weights.audio[item.key] ?? 0}
                         onChange={(e) => setMapWeight("audio", item.key, e.target.value)}
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                        className="kine-input px-2.5 py-1.5 font-tech text-xs"
                       />
                     </label>
                   ))}
@@ -559,21 +557,20 @@ export function ScoringProfilesSection() {
               </div>
             </div>
 
-            {/* Preferred Groups */}
             <div className="grid gap-3 sm:grid-cols-4">
               <div className="sm:col-span-3">
-                <label className="mb-1 block text-[11px] text-slate-400">
+                <label className="mb-1 block text-[11px] text-kine-muted">
                   偏好官组 / 压制组列表（逗号分隔，命中即加分）
                 </label>
                 <input
                   type="text"
                   value={preferredGroupsText}
                   onChange={(e) => setPreferredGroupsText(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="kine-input py-1.5 font-tech text-xs"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">偏好官组加分</label>
+                <label className="mb-1 block text-[11px] text-kine-muted">偏好官组加分</label>
                 <input
                   type="number"
                   step="1"
@@ -581,15 +578,14 @@ export function ScoringProfilesSection() {
                   onChange={(e) =>
                     setWeights({ ...weights, preferred_group_bonus: Number(e.target.value) || 0 })
                   }
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="kine-input py-1.5 font-tech text-xs"
                 />
               </div>
             </div>
 
-            {/* Seeders & Site Priority */}
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
+                <label className="mb-1 block text-[11px] text-kine-muted">
                   单做种加分（seeder_weight）
                 </label>
                 <input
@@ -599,11 +595,11 @@ export function ScoringProfilesSection() {
                   onChange={(e) =>
                     setWeights({ ...weights, seeder_weight: Number(e.target.value) || 0 })
                   }
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="kine-input py-1.5 font-tech text-xs"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
+                <label className="mb-1 block text-[11px] text-kine-muted">
                   做种计分上限（seeder_cap）
                 </label>
                 <input
@@ -614,11 +610,11 @@ export function ScoringProfilesSection() {
                   onChange={(e) =>
                     setWeights({ ...weights, seeder_cap: Number(e.target.value) || 0 })
                   }
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="kine-input py-1.5 font-tech text-xs"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
+                <label className="mb-1 block text-[11px] text-kine-muted">
                   站点优先级系数（site_priority_weight）
                 </label>
                 <input
@@ -628,7 +624,7 @@ export function ScoringProfilesSection() {
                   onChange={(e) =>
                     setWeights({ ...weights, site_priority_weight: Number(e.target.value) || 0 })
                   }
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="kine-input py-1.5 font-tech text-xs"
                 />
               </div>
             </div>

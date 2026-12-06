@@ -10,8 +10,6 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import {
-  Activity,
-  AlertTriangle,
   ArrowUpDown,
   BarChart3,
   Check,
@@ -19,7 +17,6 @@ import {
   Copy,
   Edit3,
   FolderSync,
-  Globe,
   KeyRound,
   Lock,
   Plus,
@@ -349,25 +346,27 @@ export function SitesPage() {
           return (
             <div className="min-w-[170px]">
               <div className="flex items-center gap-2">
-                <span className="font-medium text-white">{site.name}</span>
+                <span className="font-medium text-kine-ink">{site.name}</span>
                 {!site.enabled && (
-                  <Badge className="bg-slate-800 text-slate-400 ring-slate-700">已禁用</Badge>
+                  <Badge className="bg-kine-surface-2 text-kine-muted ring-kine-line/10">已禁用</Badge>
                 )}
               </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                <span className="font-mono text-slate-300">{site.code}</span>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-kine-muted">
+                <span className="font-tech text-kine-body">{site.code}</span>
                 <span>·</span>
                 <Badge
                   className={
                     site.engine === "mteam"
-                      ? "bg-indigo-500/15 text-indigo-300 ring-indigo-500/30"
-                      : "bg-slate-800 text-slate-300 ring-slate-700"
+                      ? "bg-kine-accent/14 text-kine-accent-text ring-kine-accent/35 font-tech"
+                      : "bg-kine-surface-2 text-kine-secondary ring-kine-line/14 font-tech"
                   }
                 >
-                  {site.engine === "mteam" ? "M-Team v2" : `NexusPHP${site.template_id ? ` · ${site.template_id}` : ""}`}
+                  {site.engine === "mteam"
+                    ? "M-TEAM V2"
+                    : `NEXUSPHP${site.template_id ? ` · ${site.template_id}` : ""}`}
                 </Badge>
               </div>
-              <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
+              <div className="mt-0.5 truncate font-tech text-[10px] text-kine-faint">
                 {site.domain}
               </div>
             </div>
@@ -380,21 +379,21 @@ export function SitesPage() {
           const site = info.row.original;
           const hm = healthMeta(site.health_status);
           return (
-            <div className="min-w-[150px] space-y-1.5">
+            <div className="min-w-[155px] space-y-1.5">
               <div className="flex items-center gap-1.5">
                 <Badge className={hm.className} title={site.last_error ?? undefined}>
-                  <span className={`h-1.5 w-1.5 rounded-full ${hm.dotClass}`} />
+                  <span className={`h-1.5 w-1.5 rounded-[1px] ${hm.dotClass}`} />
                   {hm.label}
                 </Badge>
                 {site.last_checked_at && (
-                  <span className="font-mono text-[10px] text-slate-500">
+                  <span className="font-tech text-[10px] text-kine-faint">
                     {formatDateTime(site.last_checked_at).slice(5, 16)}
                   </span>
                 )}
               </div>
               {site.last_error && (
                 <div
-                  className="max-w-[200px] truncate text-[11px] text-rose-300/90"
+                  className="max-w-[200px] truncate text-[11px] text-kine-crimson-text"
                   title={site.last_error}
                 >
                   {site.last_error}
@@ -402,20 +401,22 @@ export function SitesPage() {
               )}
               <div className="flex flex-wrap gap-1">
                 {site.has_api_key && (
-                  <Badge className="bg-emerald-500/10 text-emerald-300 ring-emerald-500/25">
-                    <KeyRound className="h-2.5 w-2.5" /> API Key
+                  <Badge className="bg-kine-sage/10 text-kine-sage-text ring-kine-sage/28 font-tech">
+                    <KeyRound className="h-2.5 w-2.5" /> API KEY
                   </Badge>
                 )}
                 {site.has_cookie && (
-                  <Badge className="bg-emerald-500/10 text-emerald-300 ring-emerald-500/25">
-                    <Lock className="h-2.5 w-2.5" /> Cookie
+                  <Badge className="bg-kine-sage/10 text-kine-sage-text ring-kine-sage/28 font-tech">
+                    <Lock className="h-2.5 w-2.5" /> COOKIE
                   </Badge>
                 )}
                 {site.has_passkey && (
-                  <Badge className="bg-sky-500/10 text-sky-300 ring-sky-500/25">Passkey</Badge>
+                  <Badge className="bg-kine-surface-2 text-kine-secondary ring-kine-line/15 font-tech">
+                    PASSKEY
+                  </Badge>
                 )}
                 {!site.has_api_key && !site.has_cookie && (
-                  <span className="text-[11px] text-amber-400">未配置认证凭据</span>
+                  <span className="text-[11px] text-kine-accent">未配置认证凭据</span>
                 )}
               </div>
             </div>
@@ -432,20 +433,20 @@ export function SitesPage() {
                 <Badge
                   className={
                     site.use_proxy
-                      ? "bg-sky-500/15 text-sky-300 ring-sky-500/30"
-                      : "bg-slate-800/80 text-slate-400 ring-slate-700"
+                      ? "bg-kine-steel/14 text-kine-steel-text ring-kine-steel/35"
+                      : "bg-kine-surface-2 text-kine-muted ring-kine-line/12"
                   }
                 >
                   {site.use_proxy ? "走代理" : "直连"}
                 </Badge>
                 {site.allow_hr && (
-                  <Badge className="bg-amber-500/15 text-amber-300 ring-amber-500/30">
+                  <Badge className="bg-kine-accent/14 text-kine-accent-text ring-kine-accent/35">
                     HR 豁免
                   </Badge>
                 )}
               </div>
-              <div className="font-mono text-[11px] text-slate-400">
-                限速 {site.rate_limit_ms}ms · 优先级 {site.priority}
+              <div className="font-tech text-[10px] text-kine-muted">
+                限速 {site.rate_limit_ms}ms · 权重 {site.priority}
               </div>
             </div>
           );
@@ -457,12 +458,12 @@ export function SitesPage() {
         cell: (info) => {
           const st = info.row.original.latest_stats;
           if (!st) {
-            return <span className="text-xs text-slate-500">暂无快照</span>;
+            return <span className="text-xs text-kine-faint">暂无快照</span>;
           }
           return (
-            <div className="min-w-[125px] font-mono text-xs">
-              <div className="text-emerald-300">↑ {formatBytes(st.uploaded_bytes)}</div>
-              <div className="text-slate-400">↓ {formatBytes(st.downloaded_bytes)}</div>
+            <div className="min-w-[125px] font-tech text-xs">
+              <div className="text-kine-sage">↑ {formatBytes(st.uploaded_bytes)}</div>
+              <div className="text-kine-muted">↓ {formatBytes(st.downloaded_bytes)}</div>
             </div>
           );
         },
@@ -473,12 +474,12 @@ export function SitesPage() {
         cell: (info) => {
           const st = info.row.original.latest_stats;
           if (!st) {
-            return <span className="text-xs text-slate-500">—</span>;
+            return <span className="text-xs text-kine-faint">—</span>;
           }
           return (
-            <div className="min-w-[115px] font-mono text-xs">
-              <div className="text-slate-100">R: {formatRatio(st.ratio)}</div>
-              <div className="text-amber-300/90">魔力: {formatNumber(st.bonus)}</div>
+            <div className="min-w-[115px] font-tech text-xs">
+              <div className="text-kine-ink">R {formatRatio(st.ratio)}</div>
+              <div className="text-kine-accent/90">魔力 {formatNumber(st.bonus)}</div>
             </div>
           );
         },
@@ -489,19 +490,19 @@ export function SitesPage() {
         cell: (info) => {
           const st = info.row.original.latest_stats;
           if (!st) {
-            return <span className="text-xs text-slate-500">—</span>;
+            return <span className="text-xs text-kine-faint">—</span>;
           }
           return (
             <div className="min-w-[115px] space-y-1 text-xs">
-              <div className="font-mono text-slate-300">
+              <div className="font-tech text-kine-secondary">
                 {st.seeding_count} 种 ({formatBytes(st.seeding_bytes)})
               </div>
               {st.hr_active_count > 0 ? (
-                <Badge className="bg-rose-500/15 text-rose-300 ring-rose-500/35">
+                <Badge className="bg-kine-crimson/18 text-kine-crimson-text ring-kine-crimson/40 font-tech">
                   <ShieldAlert className="h-3 w-3" /> HR {st.hr_active_count}
                 </Badge>
               ) : (
-                <span className="text-[11px] text-slate-500">无活跃 HR</span>
+                <span className="text-[11px] text-kine-faint">无活跃 HR</span>
               )}
             </div>
           );
@@ -523,7 +524,7 @@ export function SitesPage() {
                   setBanner(null);
                   testSiteMutation.mutate(site);
                 }}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950/70 px-2.5 py-1 text-xs text-slate-200 transition hover:border-indigo-500 hover:text-indigo-300 disabled:opacity-50"
+                className="kine-btn-ghost px-2.5 py-1 text-[11px]"
               >
                 <Wifi className={`h-3 w-3 ${isTesting ? "animate-pulse" : ""}`} />
                 {isTesting ? "测试中" : "测试"}
@@ -535,16 +536,16 @@ export function SitesPage() {
                   setBanner(null);
                   syncStatsMutation.mutate(site);
                 }}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950/70 px-2.5 py-1 text-xs text-slate-200 transition hover:border-emerald-500 hover:text-emerald-300 disabled:opacity-50"
+                className="kine-btn-ghost px-2.5 py-1 text-[11px]"
               >
                 <BarChart3 className={`h-3 w-3 ${isSyncing ? "animate-spin" : ""}`} />
-                {isSyncing ? "采集中" : "同步数据"}
+                {isSyncing ? "采集中" : "同步"}
               </button>
               <button
                 type="button"
                 onClick={() => openEditModal(site)}
                 title="编辑站点"
-                className="rounded-md border border-slate-700 p-1.5 text-slate-300 transition hover:border-indigo-500 hover:text-indigo-300"
+                className="rounded border border-kine-line/14 p-1.5 text-kine-secondary transition hover:border-kine-accent hover:text-kine-accent-text"
               >
                 <Edit3 className="h-3.5 w-3.5" />
               </button>
@@ -556,7 +557,7 @@ export function SitesPage() {
                   }
                 }}
                 title="删除站点"
-                className="rounded-md border border-slate-700 p-1.5 text-slate-400 transition hover:border-rose-500 hover:text-rose-300"
+                className="rounded border border-kine-line/14 p-1.5 text-kine-muted transition hover:border-kine-crimson hover:text-kine-crimson-text"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -578,14 +579,14 @@ export function SitesPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="divide-y divide-kine-line/10">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-kine-surface px-5 py-4">
         <div>
-          <h2 className="text-xl font-semibold text-white">PT 站点管理与运维</h2>
-          <p className="text-xs text-slate-400">
-            原生 M-Team API v2 与声明式 NexusPHP TOML 引擎 · 单站令牌桶限速防风控 · 凭据 AES-256-GCM 静态加密
-          </p>
+          <div className="font-tech text-[10px] uppercase tracking-[0.22em] text-kine-accent">
+            05 // TRACKER NODES &amp; COOKIECLOUD
+          </div>
+          <h2 className="mt-0.5 font-editorial text-xl text-kine-ink">PT 站点管理与运维</h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -595,59 +596,116 @@ export function SitesPage() {
               setBanner(null);
               reloadTemplatesMutation.mutate();
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-indigo-500 hover:text-indigo-300 disabled:opacity-50"
+            className="kine-btn-ghost py-2"
           >
             <FolderSync
               className={`h-3.5 w-3.5 ${reloadTemplatesMutation.isPending ? "animate-spin" : ""}`}
             />
             热重载 TOML 模板 ({templates.length})
           </button>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-indigo-500"
-          >
+          <button type="button" onClick={openCreateModal} className="kine-btn-primary py-2">
             <Plus className="h-4 w-4" />
             添加站点
           </button>
         </div>
       </div>
 
-      {/* CookieCloud Setup Banner */}
-      <div className="rounded-xl border border-indigo-500/25 bg-gradient-to-r from-indigo-950/40 via-slate-900/90 to-slate-900/90 p-4">
+      {/* Flush 4-Cell Site Telemetry Strip */}
+      <div className="grid grid-cols-2 divide-x divide-y divide-kine-line/10 bg-kine-surface sm:grid-cols-4 sm:divide-y-0">
+        <div className="px-5 py-4">
+          <div className="font-tech text-[10px] uppercase tracking-[0.18em] text-kine-muted">
+            健康站点
+          </div>
+          <div className="mt-1.5 font-tech text-2xl font-semibold text-kine-ink">
+            {totals.healthy}
+            <span className="text-base text-kine-faint"> / {sites.length}</span>
+          </div>
+          <div className="mt-0.5 font-tech text-[10px] text-kine-faint">
+            已启用 {sites.filter((s) => s.enabled).length} · 模板 {templates.length} 套
+          </div>
+        </div>
+        <div className="px-5 py-4">
+          <div className="font-tech text-[10px] uppercase tracking-[0.18em] text-kine-muted">
+            累计上传 / 下载
+          </div>
+          <div className="mt-1.5 font-tech text-2xl font-semibold text-kine-sage">
+            {formatBytes(totals.uploaded)}
+          </div>
+          <div className="mt-0.5 font-tech text-[10px] text-kine-faint">
+            ↓ {formatBytes(totals.downloaded)}
+          </div>
+        </div>
+        <div className="px-5 py-4">
+          <div className="font-tech text-[10px] uppercase tracking-[0.18em] text-kine-muted">
+            全站总魔力 / 做种
+          </div>
+          <div className="mt-1.5 font-tech text-2xl font-semibold text-kine-accent">
+            {formatNumber(totals.bonus)}
+          </div>
+          <div className="mt-0.5 font-tech text-[10px] text-kine-faint">
+            当前总做种数 {totals.seedingCount}
+          </div>
+        </div>
+        <div className="px-5 py-4">
+          <div className="font-tech text-[10px] uppercase tracking-[0.18em] text-kine-muted">
+            活跃 H&amp;R 告警
+          </div>
+          <div
+            className={`mt-1.5 font-tech text-2xl font-semibold ${
+              totals.hrActive > 0 ? "text-kine-crimson-text" : "text-kine-ink"
+            }`}
+          >
+            {totals.hrActive}
+          </div>
+          <div className="mt-0.5 font-tech text-[10px] text-kine-faint">
+            {totals.hrActive > 0 ? "请注意保种时长避免违规" : "当前无未达标 HR 考核"}
+          </div>
+        </div>
+      </div>
+
+      {/* CookieCloud Setup Strip */}
+      <div className="bg-kine-banner-warn px-5 py-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <Cloud className="h-4 w-4 text-indigo-400" />
-              <span className="text-sm font-medium text-white">CookieCloud 自动凭据同步</span>
-              <Badge className="bg-indigo-500/15 text-indigo-300 ring-indigo-500/30">
+              <Cloud className="h-4 w-4 text-kine-accent" />
+              <span className="text-sm font-medium text-kine-ink">CookieCloud 自动凭据同步</span>
+              <Badge className="bg-kine-accent/14 text-kine-accent-text ring-kine-accent/35">
                 {settings?.cookiecloud_mode === "external" ? "外部拉取模式" : "内置服务端模式"}
               </Badge>
             </div>
-            <p className="text-xs text-slate-400">
-              在浏览器 CookieCloud 扩展中填入下方服务器地址与 UUID/密码，即可自动匹配域名同步 NexusPHP Cookie 并提取 Passkey。
+            <p className="text-xs text-kine-secondary">
+              在浏览器 CookieCloud 扩展中填入下方服务器地址与 UUID/密码（加密算法选择{" "}
+              <code className="rounded-[2px] bg-kine-bg px-1.5 py-0.5 font-tech text-kine-accent-text ring-1 ring-kine-line/12">
+                aes-128-cbc-fixed
+              </code>
+              ），即可自动匹配域名同步 NexusPHP Cookie 并提取 Passkey。
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              <code className="rounded-md border border-slate-700/80 bg-slate-950 px-2.5 py-1 font-mono text-xs text-indigo-300">
+              <code className="rounded-[2px] border border-kine-line/15 bg-kine-bg px-2.5 py-1 font-tech text-xs text-kine-accent-text">
                 {cookieCloudEndpoint}
               </code>
               <button
                 type="button"
                 onClick={copyEndpoint}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 transition hover:border-indigo-500 hover:text-white"
+                className="kine-btn-ghost px-2.5 py-1 text-[11px]"
               >
-                {copiedEndpoint ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                {copiedEndpoint ? (
+                  <Check className="h-3 w-3 text-kine-sage" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
                 {copiedEndpoint ? "已复制" : "复制地址"}
               </button>
               {settings?.cookiecloud_uuid && (
-                <span className="font-mono text-[11px] text-slate-400">
-                  UUID: <span className="text-slate-200">{settings.cookiecloud_uuid}</span>
+                <span className="font-tech text-[11px] text-kine-muted">
+                  UUID: <span className="text-kine-body">{settings.cookiecloud_uuid}</span>
                 </span>
               )}
               <Link
                 to="/settings"
                 search={{ tab: "general" }}
-                className="text-[11px] text-indigo-400 underline-offset-2 hover:underline"
+                className="text-[11px] text-kine-accent underline-offset-2 hover:underline"
               >
                 修改 CookieCloud 密钥
               </Link>
@@ -661,7 +719,7 @@ export function SitesPage() {
               setBanner(null);
               syncCookieCloudMutation.mutate();
             }}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-50"
+            className="kine-btn-primary shrink-0 px-4 py-2"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${syncCookieCloudMutation.isPending ? "animate-spin" : ""}`}
@@ -674,109 +732,53 @@ export function SitesPage() {
       {/* Operation feedback */}
       {banner && (
         <div
-          className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs ${
-            banner.ok
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-              : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+          className={`flex items-center justify-between gap-3 px-5 py-2.5 text-xs ${
+            banner.ok ? "bg-kine-banner-ok text-kine-sage-text" : "bg-kine-banner-err text-kine-crimson-text"
           }`}
         >
           <span>{banner.text}</span>
           <button
             type="button"
             onClick={() => setBanner(null)}
-            className="text-slate-400 hover:text-white"
+            className="font-tech text-[10px] text-kine-secondary hover:text-kine-ink"
           >
             关闭
           </button>
         </div>
       )}
 
-      {/* Aggregate Stats Strip */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>健康站点</span>
-            <Activity className="h-4 w-4 text-emerald-400" />
-          </div>
-          <div className="mt-1.5 text-xl font-semibold text-white">
-            {totals.healthy} / {sites.length}
-          </div>
-          <div className="mt-0.5 text-[11px] text-slate-500">
-            已启用 {sites.filter((s) => s.enabled).length} 个 · 内置/外部模板 {templates.length} 套
-          </div>
-        </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>累计上传 / 下载</span>
-            <Globe className="h-4 w-4 text-indigo-400" />
-          </div>
-          <div className="mt-1.5 font-mono text-lg font-semibold text-emerald-300">
-            ↑ {formatBytes(totals.uploaded)}
-          </div>
-          <div className="mt-0.5 font-mono text-[11px] text-slate-400">
-            ↓ {formatBytes(totals.downloaded)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>全站总魔力 / 做种</span>
-            <BarChart3 className="h-4 w-4 text-amber-400" />
-          </div>
-          <div className="mt-1.5 font-mono text-lg font-semibold text-amber-300">
-            {formatNumber(totals.bonus)}
-          </div>
-          <div className="mt-0.5 text-[11px] text-slate-400">
-            当前总做种数：{totals.seedingCount}
-          </div>
-        </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>活跃 H&amp;R 告警</span>
-            <AlertTriangle
-              className={`h-4 w-4 ${totals.hrActive > 0 ? "text-rose-400" : "text-slate-500"}`}
-            />
-          </div>
-          <div
-            className={`mt-1.5 text-xl font-semibold ${
-              totals.hrActive > 0 ? "text-rose-300" : "text-white"
-            }`}
-          >
-            {totals.hrActive}
-          </div>
-          <div className="mt-0.5 text-[11px] text-slate-500">
-            {totals.hrActive > 0 ? "请注意保种时长避免违规" : "当前无未达标 HR 考核"}
-          </div>
-        </div>
-      </div>
-
-      {/* Sites TanStack Table */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70">
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-          <h3 className="text-sm font-medium text-white">站点列表与数据快照</h3>
-          <span className="text-xs text-slate-500">共 {sites.length} 个站点</span>
+      {/* Sites Precision Table */}
+      <div>
+        <div className="flex items-center justify-between border-b border-kine-line/10 bg-kine-surface px-5 py-3">
+          <span className="font-tech text-[10px] uppercase tracking-[0.2em] text-kine-secondary">
+            站点列表与数据快照
+          </span>
+          <span className="font-tech text-[11px] text-kine-faint">共 {sites.length} 个站点</span>
         </div>
 
         {isLoading ? (
-          <div className="p-8 text-center text-sm text-slate-400">正在加载站点列表...</div>
+          <div className="p-10 text-center font-tech text-xs text-kine-muted">
+            LOADING TRACKER NODES...
+          </div>
         ) : error ? (
-          <div className="p-6 text-sm text-rose-300">
+          <div className="p-6 text-xs text-kine-crimson-text">
             加载站点失败：{extractErrorMessage(error)}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-800 bg-slate-950/40 text-xs text-slate-400">
+              <thead className="border-b border-kine-line/10 bg-kine-dock font-tech text-[10px] uppercase tracking-wider text-kine-muted">
                 {table.getHeaderGroups().map((hg) => (
                   <tr key={hg.id}>
                     {hg.headers.map((header) => {
                       const canSort = header.column.getCanSort();
                       return (
-                        <th key={header.id} className="px-4 py-3 font-medium">
+                        <th key={header.id} className="px-4 py-2.5 font-medium">
                           {canSort ? (
                             <button
                               type="button"
                               onClick={header.column.getToggleSortingHandler()}
-                              className="inline-flex items-center gap-1 hover:text-slate-200"
+                              className="inline-flex items-center gap-1 hover:text-kine-ink"
                             >
                               {flexRender(header.column.columnDef.header, header.getContext())}
                               <ArrowUpDown className="h-3 w-3 opacity-60" />
@@ -790,15 +792,15 @@ export function SitesPage() {
                   </tr>
                 ))}
               </thead>
-              <tbody className="divide-y divide-slate-800/70">
+              <tbody className="divide-y divide-kine-line/8">
                 {table.getRowModel().rows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-5 py-12 text-center">
-                      <p className="text-sm text-slate-400">尚未添加任何 PT 站点</p>
+                    <td colSpan={7} className="px-5 py-14 text-center">
+                      <p className="font-editorial text-base text-kine-secondary">尚未添加任何 PT 站点</p>
                       <button
                         type="button"
                         onClick={openCreateModal}
-                        className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500"
+                        className="kine-btn-primary mt-4 inline-flex py-2"
                       >
                         <Plus className="h-3.5 w-3.5" /> 添加第一个站点
                       </button>
@@ -806,7 +808,7 @@ export function SitesPage() {
                   </tr>
                 ) : (
                   table.getRowModel().rows.map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-800/30">
+                    <tr key={row.id} className="hover:bg-kine-surface-2">
                       {row.getVisibleCells().map((cell) => (
                         <td key={cell.id} className="px-4 py-3.5 align-top">
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}
@@ -832,7 +834,7 @@ export function SitesPage() {
             <button
               type="button"
               onClick={() => setModalOpen(false)}
-              className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              className="kine-btn-ghost px-4 py-2"
             >
               取消
             </button>
@@ -843,7 +845,7 @@ export function SitesPage() {
                 setFormError(null);
                 saveSiteMutation.mutate();
               }}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              className="kine-btn-primary px-4 py-2"
             >
               {saveSiteMutation.isPending ? "保存中..." : editingSite ? "保存修改" : "创建站点"}
             </button>
@@ -852,7 +854,7 @@ export function SitesPage() {
       >
         <div className="space-y-4">
           {formError && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-300">
+            <div className="rounded border border-kine-crimson/40 bg-kine-crimson/12 px-3.5 py-2 text-xs text-kine-crimson-text">
               {formError}
             </div>
           )}
@@ -860,7 +862,7 @@ export function SitesPage() {
           {/* Engine & Template */}
           <div className="grid gap-3.5 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-xs text-slate-300">站点引擎</label>
+              <label className="mb-1.5 block text-xs text-kine-secondary">站点引擎</label>
               <select
                 value={form.engine}
                 onChange={(e) => {
@@ -879,7 +881,7 @@ export function SitesPage() {
                         : prev.domain,
                   }));
                 }}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                className="kine-select w-full py-2 text-sm"
               >
                 <option value="nexusphp">NexusPHP（TOML 声明式模板）</option>
                 <option value="mteam">M-Team API v2（x-api-key）</option>
@@ -887,14 +889,14 @@ export function SitesPage() {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs text-slate-300">
+              <label className="mb-1.5 block text-xs text-kine-secondary">
                 TOML 站点模板{form.engine === "mteam" && "（M-Team 无需选择）"}
               </label>
               <select
                 disabled={form.engine === "mteam"}
                 value={form.template_id}
                 onChange={(e) => handleTemplateSelect(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none disabled:opacity-45"
+                className="kine-select w-full py-2 text-sm"
               >
                 <option value="">-- 选择内置 / 自定义模板 --</option>
                 {templates.map((t) => (
@@ -909,37 +911,37 @@ export function SitesPage() {
           {/* Code, Name, Domain, RSS */}
           <div className="grid gap-3.5 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-xs text-slate-300">站点唯一标识（code）</label>
+              <label className="mb-1.5 block text-xs text-kine-secondary">站点唯一标识（code）</label>
               <input
                 type="text"
                 placeholder="如 hdsky / mteam"
                 value={form.code}
                 onChange={(e) => setForm({ ...form, code: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                className="kine-input font-tech text-xs"
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-xs text-slate-300">显示名称</label>
+              <label className="mb-1.5 block text-xs text-kine-secondary">显示名称</label>
               <input
                 type="text"
                 placeholder="如 HDSky / M-Team"
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                className="kine-input"
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="mb-1.5 block text-xs text-slate-300">站点域名 / API 基址</label>
+              <label className="mb-1.5 block text-xs text-kine-secondary">站点域名 / API 基址</label>
               <input
                 type="text"
                 placeholder="https://hdsky.me 或 https://api.m-team.cc"
                 value={form.domain}
                 onChange={(e) => setForm({ ...form, domain: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                className="kine-input font-tech text-xs"
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="mb-1.5 block text-xs text-slate-300">
+              <label className="mb-1.5 block text-xs text-kine-secondary">
                 自定义 RSS 订阅地址（可选，留空按模板与 Passkey 自动拼装）
               </label>
               <input
@@ -947,7 +949,7 @@ export function SitesPage() {
                 placeholder="https://example.com/torrentrss.php?rows=50&passkey=..."
                 value={form.rss_url}
                 onChange={(e) => setForm({ ...form, rss_url: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                className="kine-input font-tech text-xs"
               />
             </div>
           </div>
@@ -955,74 +957,76 @@ export function SitesPage() {
           {/* Rate limit, Priority & Toggles */}
           <div className="grid gap-3.5 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-xs text-slate-300">单站限速间隔（ms）</label>
+              <label className="mb-1.5 block text-xs text-kine-secondary">单站限速间隔（ms）</label>
               <input
                 type="number"
                 min={500}
                 step={250}
                 value={form.rate_limit_ms}
                 onChange={(e) => setForm({ ...form, rate_limit_ms: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                className="kine-input font-tech text-xs"
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-xs text-slate-300">站点优先级（选种加分权重）</label>
+              <label className="mb-1.5 block text-xs text-kine-secondary">站点优先级（选种加分权重）</label>
               <input
                 type="number"
                 value={form.priority}
                 onChange={(e) => setForm({ ...form, priority: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                className="kine-input font-tech text-xs"
               />
             </div>
           </div>
 
           <div className="grid gap-2.5 sm:grid-cols-3">
-            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2.5">
-              <span className="text-xs text-slate-200">使用代理访问</span>
+            <label className="flex cursor-pointer items-center justify-between rounded border border-kine-line/10 bg-kine-bg px-3 py-2.5">
+              <span className="text-xs text-kine-body">使用代理访问</span>
               <input
                 type="checkbox"
                 checked={form.use_proxy}
                 onChange={(e) => setForm({ ...form, use_proxy: e.target.checked })}
-                className="h-4 w-4 accent-indigo-500"
+                className="kine-check"
               />
             </label>
-            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2.5">
-              <span className="text-xs text-slate-200">允许 H&amp;R 豁免</span>
+            <label className="flex cursor-pointer items-center justify-between rounded border border-kine-line/10 bg-kine-bg px-3 py-2.5">
+              <span className="text-xs text-kine-body">允许 H&amp;R 豁免</span>
               <input
                 type="checkbox"
                 checked={form.allow_hr}
                 onChange={(e) => setForm({ ...form, allow_hr: e.target.checked })}
-                className="h-4 w-4 accent-indigo-500"
+                className="kine-check"
               />
             </label>
-            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2.5">
-              <span className="text-xs text-slate-200">启用该站点</span>
+            <label className="flex cursor-pointer items-center justify-between rounded border border-kine-line/10 bg-kine-bg px-3 py-2.5">
+              <span className="text-xs text-kine-body">启用该站点</span>
               <input
                 type="checkbox"
                 checked={form.enabled}
                 onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
-                className="h-4 w-4 accent-indigo-500"
+                className="kine-check"
               />
             </label>
           </div>
 
           {/* Credentials */}
-          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
-            <div className="text-xs font-medium text-slate-200">站点凭据（AES-256-GCM 静态加密）</div>
+          <div className="space-y-3 rounded border border-kine-line/10 bg-kine-dock p-4">
+            <div className="font-tech text-[10px] uppercase tracking-[0.18em] text-kine-accent">
+              站点凭据（AES-256-GCM 静态加密）
+            </div>
 
             <div>
-              <label className="mb-1 flex items-center justify-between text-xs text-slate-400">
+              <label className="mb-1 flex items-center justify-between text-xs text-kine-secondary">
                 <span>API Key{form.engine === "mteam" ? "（M-Team 必填）" : "（可选）"}</span>
                 {editingSite?.has_api_key && (
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-emerald-400">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-kine-sage">
                     <Lock className="h-3 w-3" /> 已存储
                     <input
                       type="checkbox"
                       checked={form.clear_api_key}
                       onChange={(e) => setForm({ ...form, clear_api_key: e.target.checked })}
-                      className="ml-1 accent-rose-500"
+                      className="ml-1 accent-kine-crimson"
                     />
-                    <span className="text-rose-300">清空</span>
+                    <span className="text-kine-crimson-text">清空</span>
                   </label>
                 )}
               </label>
@@ -1034,23 +1038,23 @@ export function SitesPage() {
                 }
                 value={form.api_key}
                 onChange={(e) => setForm({ ...form, api_key: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none disabled:opacity-40"
+                className="kine-input font-tech text-xs"
               />
             </div>
 
             <div>
-              <label className="mb-1 flex items-center justify-between text-xs text-slate-400">
+              <label className="mb-1 flex items-center justify-between text-xs text-kine-secondary">
                 <span>Cookie（NexusPHP 站点，亦可由 CookieCloud 自动同步）</span>
                 {editingSite?.has_cookie && (
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-emerald-400">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-kine-sage">
                     <Lock className="h-3 w-3" /> 已存储
                     <input
                       type="checkbox"
                       checked={form.clear_cookie}
                       onChange={(e) => setForm({ ...form, clear_cookie: e.target.checked })}
-                      className="ml-1 accent-rose-500"
+                      className="ml-1 accent-kine-crimson"
                     />
-                    <span className="text-rose-300">清空</span>
+                    <span className="text-kine-crimson-text">清空</span>
                   </label>
                 )}
               </label>
@@ -1058,27 +1062,29 @@ export function SitesPage() {
                 rows={2}
                 disabled={form.clear_cookie}
                 placeholder={
-                  editingSite?.has_cookie ? "••••••••（留空保持不变）" : "c_secure_uid=...; c_secure_pass=..."
+                  editingSite?.has_cookie
+                    ? "••••••••（留空保持不变）"
+                    : "c_secure_uid=...; c_secure_pass=..."
                 }
                 value={form.cookie}
                 onChange={(e) => setForm({ ...form, cookie: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none disabled:opacity-40"
+                className="kine-input font-tech text-xs"
               />
             </div>
 
             <div>
-              <label className="mb-1 flex items-center justify-between text-xs text-slate-400">
+              <label className="mb-1 flex items-center justify-between text-xs text-kine-secondary">
                 <span>Passkey（NexusPHP RSS / 下载，CookieCloud 同步时可自动提取）</span>
                 {editingSite?.has_passkey && (
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-emerald-400">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-kine-sage">
                     <Lock className="h-3 w-3" /> 已存储
                     <input
                       type="checkbox"
                       checked={form.clear_passkey}
                       onChange={(e) => setForm({ ...form, clear_passkey: e.target.checked })}
-                      className="ml-1 accent-rose-500"
+                      className="ml-1 accent-kine-crimson"
                     />
-                    <span className="text-rose-300">清空</span>
+                    <span className="text-kine-crimson-text">清空</span>
                   </label>
                 )}
               </label>
@@ -1090,7 +1096,7 @@ export function SitesPage() {
                 }
                 value={form.passkey}
                 onChange={(e) => setForm({ ...form, passkey: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none disabled:opacity-40"
+                className="kine-input font-tech text-xs"
               />
             </div>
           </div>

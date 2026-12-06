@@ -8,13 +8,13 @@ interface BadgeProps {
 
 export function Badge({
   children,
-  className = "bg-slate-800 text-slate-300 ring-slate-700",
+  className = "bg-kine-surface-2 text-kine-secondary ring-kine-line/14",
   title,
 }: BadgeProps) {
   return (
     <span
       title={title}
-      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ring-1 ${className}`}
+      className={`inline-flex items-center gap-1 rounded-[2px] px-1.5 py-0.5 text-[10px] font-medium tracking-wide ring-1 ${className}`}
     >
       {children}
     </span>

@@ -25,7 +25,10 @@ export function formatDateTime(ts: string | null | undefined): string {
   return ts.replace("T", " ").replace("Z", "").slice(0, 19);
 }
 
-export function tmdbPosterUrl(path: string | null | undefined, size: "w185" | "w342" | "w500" = "w342"): string | null {
+export function tmdbPosterUrl(
+  path: string | null | undefined,
+  size: "w185" | "w342" | "w500" = "w342",
+): string | null {
   if (!path) return null;
   if (path.startsWith("http://") || path.startsWith("https://")) return path;
   const clean = path.startsWith("/") ? path : `/${path}`;
@@ -38,7 +41,10 @@ export function extractErrorMessage(err: unknown, fallback = "操作失败，请
   return fallback;
 }
 
-export function formatEpisodeCode(season: number | null | undefined, episode: number | null | undefined): string {
+export function formatEpisodeCode(
+  season: number | null | undefined,
+  episode: number | null | undefined,
+): string {
   const s = season != null ? `S${String(season).padStart(2, "0")}` : "";
   const e = episode != null ? `E${String(episode).padStart(2, "0")}` : "";
   return s || e ? `${s}${e}` : "—";
@@ -52,25 +58,25 @@ export function promoMeta(promo: string | null | undefined): {
     case "two_x_free":
     case "2xfree":
       return {
-        label: "2xFree",
-        className: "bg-emerald-500/20 text-emerald-300 ring-emerald-500/40",
+        label: "2xFREE",
+        className: "bg-kine-sage/16 text-kine-sage-text ring-kine-sage/35 font-tech",
       };
     case "free":
       return {
-        label: "Free",
-        className: "bg-teal-500/15 text-teal-300 ring-teal-500/35",
+        label: "FREE",
+        className: "bg-kine-sage/12 text-kine-sage-text ring-kine-sage/30 font-tech",
       };
     case "half":
     case "50%":
       return {
         label: "50%",
-        className: "bg-sky-500/15 text-sky-300 ring-sky-500/35",
+        className: "bg-kine-accent/14 text-kine-accent-text ring-kine-accent/35 font-tech",
       };
     case "two_x":
     case "2x":
       return {
-        label: "2xUp",
-        className: "bg-violet-500/15 text-violet-300 ring-violet-500/35",
+        label: "2xUP",
+        className: "bg-kine-steel/14 text-kine-steel-text ring-kine-steel/35 font-tech",
       };
     default:
       return null;
@@ -87,22 +93,22 @@ export function healthMeta(status: string | null | undefined): {
     case "healthy":
       return {
         label: "正常",
-        className: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30",
-        dotClass: "bg-emerald-400",
+        className: "bg-kine-sage/12 text-kine-sage-text ring-kine-sage/30",
+        dotClass: "bg-kine-sage",
       };
     case "error":
     case "unhealthy":
     case "failed":
       return {
         label: "异常",
-        className: "bg-rose-500/15 text-rose-300 ring-rose-500/30",
-        dotClass: "bg-rose-400",
+        className: "bg-kine-crimson/15 text-kine-crimson-text ring-kine-crimson/40",
+        dotClass: "bg-kine-crimson",
       };
     default:
       return {
         label: "未检测",
-        className: "bg-slate-800 text-slate-400 ring-slate-700",
-        dotClass: "bg-slate-500",
+        className: "bg-kine-surface-2 text-kine-muted ring-kine-line/14",
+        dotClass: "bg-kine-muted",
       };
   }
 }
@@ -113,19 +119,40 @@ export function downloadStatusMeta(status: string): {
 } {
   switch (status) {
     case "queued":
-      return { label: "排队中", className: "bg-slate-800 text-slate-300 ring-slate-700" };
+      return {
+        label: "排队中",
+        className: "bg-kine-surface-2 text-kine-secondary ring-kine-line/14",
+      };
     case "downloading":
-      return { label: "下载中", className: "bg-sky-500/15 text-sky-300 ring-sky-500/30" };
+      return {
+        label: "下载中",
+        className: "bg-kine-accent/15 text-kine-accent-text ring-kine-accent/40",
+      };
     case "completed":
-      return { label: "已下载", className: "bg-indigo-500/15 text-indigo-300 ring-indigo-500/30" };
+      return {
+        label: "已下载",
+        className: "bg-kine-steel/14 text-kine-steel-text ring-kine-steel/35",
+      };
     case "organized":
-      return { label: "已入库", className: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30" };
+      return {
+        label: "已入库",
+        className: "bg-kine-sage/14 text-kine-sage-text ring-kine-sage/35",
+      };
     case "manual_pending":
-      return { label: "待人工识别", className: "bg-amber-500/15 text-amber-300 ring-amber-500/30" };
+      return {
+        label: "待人工识别",
+        className: "bg-kine-accent/18 text-kine-accent-text ring-kine-accent/45",
+      };
     case "failed":
-      return { label: "失败", className: "bg-rose-500/15 text-rose-300 ring-rose-500/30" };
+      return {
+        label: "失败",
+        className: "bg-kine-crimson/15 text-kine-crimson-text ring-kine-crimson/40",
+      };
     default:
-      return { label: status, className: "bg-slate-800 text-slate-300 ring-slate-700" };
+      return {
+        label: status,
+        className: "bg-kine-surface-2 text-kine-secondary ring-kine-line/14",
+      };
   }
 }
 
@@ -135,41 +162,58 @@ export function transferStatusMeta(status: string): {
 } {
   switch (status) {
     case "linked":
-      return { label: "硬链接成功", className: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30" };
+      return {
+        label: "硬链接成功",
+        className: "bg-kine-sage/14 text-kine-sage-text ring-kine-sage/35",
+      };
     case "manual_pending":
-      return { label: "待人工识别", className: "bg-amber-500/15 text-amber-300 ring-amber-500/30" };
+      return {
+        label: "待人工识别",
+        className: "bg-kine-accent/18 text-kine-accent-text ring-kine-accent/45",
+      };
     case "failed":
-      return { label: "整理失败", className: "bg-rose-500/15 text-rose-300 ring-rose-500/30" };
+      return {
+        label: "整理失败",
+        className: "bg-kine-crimson/15 text-kine-crimson-text ring-kine-crimson/40",
+      };
     default:
-      return { label: status, className: "bg-slate-800 text-slate-300 ring-slate-700" };
+      return {
+        label: status,
+        className: "bg-kine-surface-2 text-kine-secondary ring-kine-line/14",
+      };
   }
 }
 
 export function episodeStatusMeta(status: string): {
   label: string;
   className: string;
+  padClass: string;
 } {
   switch (status) {
     case "in_emby":
       return {
         label: "Emby 已有",
-        className: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/35",
+        className: "bg-kine-sage/16 text-kine-sage-text ring-kine-sage/35",
+        padClass: "bg-kine-sage text-kine-on-sage font-bold border-kine-sage",
       };
     case "organized":
       return {
         label: "已硬链入库",
-        className: "bg-teal-500/15 text-teal-300 ring-teal-500/35",
+        className: "bg-kine-sage/10 text-kine-sage-text ring-kine-sage/30",
+        padClass: "bg-kine-sage/18 text-kine-sage-text border-kine-sage/45",
       };
     case "downloading":
       return {
         label: "下载中",
-        className: "bg-indigo-500/20 text-indigo-300 ring-indigo-500/40",
+        className: "bg-kine-accent/18 text-kine-accent-text ring-kine-accent/45",
+        padClass: "bg-kine-accent text-kine-on-accent font-bold border-kine-accent animate-pulse",
       };
     case "missing":
     default:
       return {
         label: "缺失",
-        className: "bg-slate-800/90 text-slate-400 ring-slate-700",
+        className: "bg-kine-surface-2 text-kine-muted ring-kine-line/12",
+        padClass: "bg-transparent text-kine-faint border-dashed border-kine-line/20",
       };
   }
 }
@@ -180,12 +224,24 @@ export function subscriptionStatusMeta(status: string): {
 } {
   switch (status) {
     case "active":
-      return { label: "追更中", className: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30" };
+      return {
+        label: "追更中",
+        className: "bg-kine-accent/15 text-kine-accent-text ring-kine-accent/38",
+      };
     case "paused":
-      return { label: "已暂停", className: "bg-amber-500/15 text-amber-300 ring-amber-500/30" };
+      return {
+        label: "已暂停",
+        className: "bg-kine-surface-2 text-kine-muted ring-kine-line/16",
+      };
     case "completed":
-      return { label: "已完成", className: "bg-indigo-500/15 text-indigo-300 ring-indigo-500/30" };
+      return {
+        label: "已完成",
+        className: "bg-kine-sage/14 text-kine-sage-text ring-kine-sage/35",
+      };
     default:
-      return { label: status, className: "bg-slate-800 text-slate-300 ring-slate-700" };
+      return {
+        label: status,
+        className: "bg-kine-surface-2 text-kine-secondary ring-kine-line/14",
+      };
   }
 }

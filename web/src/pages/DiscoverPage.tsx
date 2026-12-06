@@ -29,7 +29,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Star,
-  Tv,
 } from "lucide-react";
 import {
   api,
@@ -39,20 +38,28 @@ import {
   type TmdbSearchResult,
 } from "../api/client";
 import { Badge } from "../components/Badge";
+import { MediaPoster } from "../components/MediaPoster";
+import { ScoreVuMeter } from "../components/ScoreVuMeter";
 import {
   extractErrorMessage,
   formatBytes,
   formatDateTime,
   formatEpisodeCode,
   promoMeta,
-  tmdbPosterUrl,
 } from "../lib/format";
 
 const scoredColumnHelper = createColumnHelper<ScoredTorrent>();
 const rssColumnHelper = createColumnHelper<RssTorrentRow>();
 
-type DiscoverTab = "tmdb" | "rss";
+export type DiscoverTab = "tmdb" | "rss";
 type TmdbFilterType = "all" | "movie" | "tv";
+
+interface DiscoverPageProps {
+  initialTab?: DiscoverTab;
+  initialQuery?: string;
+  initialTmdbId?: number;
+  initialMediaType?: MediaType;
+}
 
 function dimensionLabel(dim: string): string {
   const map: Record<string, string> = {
@@ -69,15 +76,37 @@ function dimensionLabel(dim: string): string {
   return map[dim] ?? dim;
 }
 
-export function DiscoverPage() {
+export function DiscoverPage({
+  initialTab,
+  initialQuery,
+  initialTmdbId,
+  initialMediaType,
+}: DiscoverPageProps = {}) {
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<DiscoverTab>("tmdb");
+  const [activeTab, setActiveTab] = useState<DiscoverTab>(initialTab ?? "tmdb");
 
   // TMDB Search state
-  const [queryInput, setQueryInput] = useState("");
-  const [submittedQuery, setSubmittedQuery] = useState("");
+  const [queryInput, setQueryInput] = useState(
+    initialTab === "rss" ? "" : (initialQuery ?? ""),
+  );
+  const [submittedQuery, setSubmittedQuery] = useState(
+    initialTab === "rss" ? "" : (initialQuery ?? ""),
+  );
   const [mediaFilter, setMediaFilter] = useState<TmdbFilterType>("all");
-  const [selectedItem, setSelectedItem] = useState<TmdbSearchResult | null>(null);
+  const [selectedItem, setSelectedItem] = useState<TmdbSearchResult | null>(() =>
+    initialTmdbId
+      ? {
+          tmdb_id: initialTmdbId,
+          media_type: initialMediaType ?? "movie",
+          title: `TMDB #${initialTmdbId}`,
+          original_title: null,
+          year: null,
+          overview: "",
+          poster_path: null,
+          vote_average: 0,
+        }
+      : null,
+  );
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
 
   // Direct manual search fallback (without TMDB selection)
@@ -96,8 +125,49 @@ export function DiscoverPage() {
   const [actionBanner, setActionBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Local RSS tab state
-  const [rssInput, setRssInput] = useState("");
-  const [rssQuery, setRssQuery] = useState("");
+  const [rssInput, setRssInput] = useState(
+    initialTab === "rss" ? (initialQuery ?? "") : "",
+  );
+  const [rssQuery, setRssQuery] = useState(
+    initialTab === "rss" ? (initialQuery ?? "") : "",
+  );
+
+  // Sync deep-link URL search params (from Cmd+K Command Palette or Left Poster Dock)
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (!initialQuery) return;
+    if (initialTab === "rss") {
+      setActiveTab("rss");
+      setRssInput(initialQuery);
+      setRssQuery(initialQuery);
+    } else {
+      setActiveTab("tmdb");
+      setSelectedItem(null);
+      setDirectKeyword(null);
+      setQueryInput(initialQuery);
+      setSubmittedQuery(initialQuery);
+    }
+  }, [initialQuery, initialTab]);
+
+  useEffect(() => {
+    if (!initialTmdbId) return;
+    setActiveTab("tmdb");
+    setDirectKeyword(null);
+    setExpandedRowIds({});
+    setSelectedItem({
+      tmdb_id: initialTmdbId,
+      media_type: initialMediaType ?? "movie",
+      title: `TMDB #${initialTmdbId}`,
+      original_title: null,
+      year: null,
+      overview: "",
+      poster_path: null,
+      vote_average: 0,
+    });
+  }, [initialTmdbId, initialMediaType]);
 
   const { data: profiles = [] } = useQuery({
     queryKey: ["scoring-profiles"],
@@ -118,7 +188,9 @@ export function DiscoverPage() {
 
   useEffect(() => {
     if (downloaderId === undefined && downloaders.length > 0) {
-      const def = downloaders.find((d) => d.is_default && d.enabled) ?? downloaders.find((d) => d.enabled);
+      const def =
+        downloaders.find((d) => d.is_default && d.enabled) ??
+        downloaders.find((d) => d.enabled);
       if (def) setDownloaderId(def.id);
     }
   }, [downloaders, downloaderId]);
@@ -150,7 +222,7 @@ export function DiscoverPage() {
     }
   }, [tmdbDetailQuery.data]);
 
-  // Multi-site Torrent Search mutation (also auto-triggered when detail loads or profile changes)
+  // Multi-site Torrent Search mutation
   const searchTorrentsMutation = useMutation({
     mutationFn: api.searchTorrents,
   });
@@ -171,7 +243,6 @@ export function DiscoverPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail?.tmdb_id, detail?.imdb_id, profileId]);
 
-  // Trigger direct keyword search when profile changes
   useEffect(() => {
     if (selectedItem || !directKeyword) return;
     searchTorrentsMutation.mutate({
@@ -299,6 +370,23 @@ export function DiscoverPage() {
     return rawScoredResults.filter((r) => r.passed);
   }, [rawScoredResults, showRejected]);
 
+  const topScoreKey = useMemo(() => {
+    let best: ScoredTorrent | null = null;
+    for (const r of rawScoredResults) {
+      if (!r.passed) continue;
+      if (!best || r.total_score > best.total_score) best = r;
+    }
+    return best ? `${best.item.site_id}:${best.item.site_torrent_id}` : null;
+  }, [rawScoredResults]);
+
+  const maxScoreCeiling = useMemo(() => {
+    let max = 100;
+    for (const r of rawScoredResults) {
+      if (r.total_score > max) max = r.total_score;
+    }
+    return max;
+  }, [rawScoredResults]);
+
   const toggleExpand = (key: string) => {
     setExpandedRowIds((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -307,59 +395,74 @@ export function DiscoverPage() {
     () => [
       scoredColumnHelper.accessor("total_score", {
         id: "total_score",
-        header: "评分明细",
+        header: "评分 / VU",
         cell: (info) => {
           const row = info.row.original;
           const rowKey = `${row.item.site_id}:${row.item.site_torrent_id}`;
           const expanded = !!expandedRowIds[rowKey];
+          const isTop = topScoreKey === rowKey;
           return (
-            <div className="group relative min-w-[92px]">
+            <div className="group relative min-w-[100px]">
               <button
                 type="button"
                 onClick={() => toggleExpand(rowKey)}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-xs font-semibold ring-1 transition ${
-                  row.passed
-                    ? "bg-indigo-500/15 text-indigo-200 ring-indigo-500/35 hover:bg-indigo-500/25"
-                    : "bg-rose-500/10 text-rose-300 line-through ring-rose-500/30 hover:bg-rose-500/20"
-                }`}
+                className="space-y-1.5 text-left"
               >
-                {expanded ? (
-                  <ChevronDown className="h-3 w-3" />
-                ) : (
-                  <ChevronRight className="h-3 w-3" />
-                )}
-                {row.total_score.toFixed(1)}
+                <div className="flex items-center gap-1 font-tech">
+                  <span
+                    className={`text-lg font-bold leading-none ${
+                      !row.passed
+                        ? "text-kine-crimson-text line-through"
+                        : isTop
+                          ? "text-kine-accent"
+                          : "text-kine-ink"
+                    }`}
+                  >
+                    {row.total_score.toFixed(1)}
+                  </span>
+                  {expanded ? (
+                    <ChevronDown className="h-3.5 w-3.5 text-kine-muted" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 text-kine-muted" />
+                  )}
+                </div>
+                <ScoreVuMeter
+                  score={row.total_score}
+                  passed={row.passed}
+                  scaleMax={maxScoreCeiling}
+                />
               </button>
 
-              {/* Hover quick breakdown popover */}
-              <div className="pointer-events-none invisible absolute left-0 top-full z-30 mt-1.5 w-64 rounded-xl border border-slate-700 bg-slate-900/98 p-3 text-xs shadow-2xl opacity-0 transition group-hover:visible group-hover:opacity-100">
-                <div className="mb-1.5 flex items-center justify-between border-b border-slate-800 pb-1 font-medium text-slate-200">
-                  <span>ScoreBreakdown</span>
-                  <span className="font-mono text-indigo-300">
-                    {row.total_score.toFixed(1)} 分
-                  </span>
+              {/* Hover Quick Breakdown Popover */}
+              <div className="pointer-events-none invisible absolute left-0 top-full z-30 mt-2 w-68 rounded border border-kine-line/18 bg-kine-surface p-3 text-xs opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100">
+                <div className="mb-2 flex items-center justify-between border-b border-kine-line/10 pb-1.5 font-tech text-[11px] text-kine-ink">
+                  <span>SCORE BREAKDOWN</span>
+                  <span className="text-kine-accent">{row.total_score.toFixed(1)}</span>
                 </div>
                 {!row.passed && row.reject_reasons.length > 0 && (
-                  <div className="mb-2 space-y-1 rounded-md bg-rose-500/10 p-2 text-[11px] text-rose-300">
-                    <div className="font-medium">硬过滤淘汰原因：</div>
+                  <div className="mb-2 space-y-1 rounded-[2px] border border-kine-crimson/35 bg-kine-crimson/12 p-2 text-[11px] text-kine-crimson-text">
+                    <div className="font-medium">硬过滤淘汰：</div>
                     {row.reject_reasons.map((r, idx) => (
                       <div key={idx}>• {r}</div>
                     ))}
                   </div>
                 )}
                 {row.breakdown.length === 0 ? (
-                  <div className="text-[11px] text-slate-500">无得分项</div>
+                  <div className="text-[11px] text-kine-faint">无得分项</div>
                 ) : (
                   <div className="space-y-1">
                     {row.breakdown.map((f, idx) => (
-                      <div key={idx} className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="truncate text-slate-300">
-                          <span className="text-slate-500">{dimensionLabel(f.dimension)} · </span>
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <span className="truncate text-kine-secondary">
+                          <span className="text-kine-muted">{dimensionLabel(f.dimension)} · </span>
                           {f.label}
                         </span>
                         <span
-                          className={`shrink-0 font-mono ${
-                            f.points >= 0 ? "text-emerald-400" : "text-rose-400"
+                          className={`shrink-0 font-tech ${
+                            f.points >= 0 ? "text-kine-accent" : "text-kine-crimson-text"
                           }`}
                         >
                           {f.points >= 0 ? `+${f.points.toFixed(1)}` : f.points.toFixed(1)}
@@ -375,16 +478,33 @@ export function DiscoverPage() {
       }),
       scoredColumnHelper.accessor((r) => r.item.title, {
         id: "title",
-        header: "种子标题 / 副标题",
+        header: "种子标题 / 规格铭牌",
         enableSorting: false,
         cell: (info) => {
           const { item, parsed, passed, reject_reasons } = info.row.original;
+          const rowKey = `${item.site_id}:${item.site_torrent_id}`;
+          const isTop = topScoreKey === rowKey;
+          const pm = promoMeta(item.promo);
+          const specParts = [
+            parsed.resolution,
+            parsed.source,
+            parsed.hdr,
+            parsed.audio,
+            parsed.release_group,
+            parsed.has_chinese_sub ? "中字" : null,
+          ].filter(Boolean) as string[];
+
           return (
-            <div className="max-w-md space-y-1">
-              <div className="flex items-start gap-1.5">
+            <div className="max-w-2xl space-y-1.5">
+              <div className="flex flex-wrap items-start gap-1.5">
+                {isTop && (
+                  <Badge className="bg-kine-accent/18 text-kine-accent-text ring-kine-accent/40 font-tech">
+                    <Sparkles className="h-2.5 w-2.5" /> TOP PICK
+                  </Badge>
+                )}
                 <span
-                  className={`break-all text-xs font-medium leading-snug ${
-                    passed ? "text-slate-100" : "text-slate-400"
+                  className={`font-tech break-all text-xs leading-snug ${
+                    passed ? "text-kine-ink" : "text-kine-muted"
                   }`}
                 >
                   {item.title}
@@ -395,21 +515,31 @@ export function DiscoverPage() {
                     target="_blank"
                     rel="noreferrer"
                     title="打开原站种子详情"
-                    className="mt-0.5 shrink-0 text-slate-500 hover:text-indigo-400"
+                    className="mt-0.5 shrink-0 text-kine-faint transition hover:text-kine-accent"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 )}
               </div>
+
               {item.subtitle && (
-                <div className="text-[11px] leading-snug text-slate-400">{item.subtitle}</div>
+                <div className="text-[11px] leading-snug text-kine-secondary">{item.subtitle}</div>
               )}
-              <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                {parsed.has_chinese_sub && (
-                  <Badge className="bg-amber-500/15 text-amber-300 ring-amber-500/30">中字</Badge>
+
+              {/* Monochrome Blu-ray Back-Cover Spec Plate */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-tech text-[10px]">
+                <span className="rounded-[2px] border border-kine-line/20 bg-kine-bg px-1.5 py-0.5 uppercase text-kine-body">
+                  {item.site_code}
+                </span>
+
+                {specParts.length > 0 && (
+                  <span className="tracking-wide text-kine-secondary">
+                    {specParts.join(" · ")}
+                  </span>
                 )}
+
                 {parsed.season != null && (
-                  <Badge className="bg-slate-800 font-mono text-slate-300 ring-slate-700">
+                  <Badge className="bg-kine-surface-2 text-kine-body ring-kine-line/15 font-tech">
                     {parsed.episodes.length > 0
                       ? `S${String(parsed.season).padStart(2, "0")}E${String(parsed.episodes[0]).padStart(2, "0")}${
                           parsed.episodes.length > 1
@@ -419,8 +549,17 @@ export function DiscoverPage() {
                       : `S${String(parsed.season).padStart(2, "0")} 全季`}
                   </Badge>
                 )}
+
+                {pm && <Badge className={pm.className}>{pm.label}</Badge>}
+
+                {item.has_hr && (
+                  <Badge className="bg-kine-crimson/18 text-kine-crimson-text ring-kine-crimson/40 font-tech">
+                    <ShieldAlert className="h-3 w-3" /> H&amp;R
+                  </Badge>
+                )}
+
                 {!passed && reject_reasons.length > 0 && (
-                  <Badge className="bg-rose-500/15 text-rose-300 ring-rose-500/30">
+                  <Badge className="bg-kine-crimson/14 text-kine-crimson-text ring-kine-crimson/35">
                     淘汰: {reject_reasons[0]}
                   </Badge>
                 )}
@@ -429,78 +568,11 @@ export function DiscoverPage() {
           );
         },
       }),
-      scoredColumnHelper.accessor((r) => r.item.site_code, {
-        id: "site",
-        header: "站点",
-        cell: (info) => (
-          <Badge className="bg-slate-800 font-mono text-slate-200 ring-slate-700">
-            {info.getValue()}
-          </Badge>
-        ),
-      }),
-      scoredColumnHelper.display({
-        id: "specs",
-        header: "规格 / 官组",
-        cell: (info) => {
-          const { parsed } = info.row.original;
-          return (
-            <div className="flex min-w-[140px] flex-wrap gap-1">
-              {parsed.resolution && (
-                <Badge className="bg-indigo-500/15 text-indigo-300 ring-indigo-500/30">
-                  {parsed.resolution}
-                </Badge>
-              )}
-              {parsed.source && (
-                <Badge className="bg-sky-500/15 text-sky-300 ring-sky-500/30">
-                  {parsed.source}
-                </Badge>
-              )}
-              {parsed.hdr && (
-                <Badge className="bg-fuchsia-500/15 text-fuchsia-300 ring-fuchsia-500/30">
-                  {parsed.hdr}
-                </Badge>
-              )}
-              {parsed.audio && (
-                <Badge className="bg-slate-800 text-slate-300 ring-slate-700">
-                  {parsed.audio}
-                </Badge>
-              )}
-              {parsed.release_group && (
-                <Badge className="bg-emerald-500/15 text-emerald-300 ring-emerald-500/30">
-                  {parsed.release_group}
-                </Badge>
-              )}
-              {!parsed.resolution && !parsed.source && !parsed.release_group && (
-                <span className="text-xs text-slate-500">—</span>
-              )}
-            </div>
-          );
-        },
-      }),
-      scoredColumnHelper.display({
-        id: "promo_hr",
-        header: "促销 / HR",
-        cell: (info) => {
-          const { item } = info.row.original;
-          const pm = promoMeta(item.promo);
-          return (
-            <div className="flex min-w-[85px] flex-wrap gap-1">
-              {pm && <Badge className={pm.className}>{pm.label}</Badge>}
-              {item.has_hr && (
-                <Badge className="bg-rose-500/15 text-rose-300 ring-rose-500/35">
-                  <ShieldAlert className="h-3 w-3" /> H&amp;R
-                </Badge>
-              )}
-              {!pm && !item.has_hr && <span className="text-xs text-slate-500">常规</span>}
-            </div>
-          );
-        },
-      }),
       scoredColumnHelper.accessor((r) => r.item.size_bytes, {
         id: "size_bytes",
         header: "体积",
         cell: (info) => (
-          <span className="whitespace-nowrap font-mono text-xs text-slate-200">
+          <span className="whitespace-nowrap font-tech text-xs text-kine-ink">
             {formatBytes(info.getValue())}
           </span>
         ),
@@ -511,11 +583,11 @@ export function DiscoverPage() {
         cell: (info) => {
           const { item } = info.row.original;
           return (
-            <div className="whitespace-nowrap font-mono text-xs">
-              <span className={item.seeders > 0 ? "text-emerald-300" : "text-rose-400"}>
+            <div className="whitespace-nowrap font-tech text-xs">
+              <span className={item.seeders > 0 ? "text-kine-sage" : "text-kine-crimson-text"}>
                 {item.seeders}
               </span>
-              <span className="text-slate-600"> / {item.leechers}</span>
+              <span className="text-kine-faint"> / {item.leechers}</span>
             </div>
           );
         },
@@ -528,6 +600,7 @@ export function DiscoverPage() {
           const key = `${item.site_id}:${item.site_torrent_id}`;
           const isPushing = pushingKey === key;
           const isPushed = !!pushedKeys[key];
+          const isTop = topScoreKey === key;
           return (
             <button
               type="button"
@@ -546,10 +619,12 @@ export function DiscoverPage() {
                   info_hash: item.info_hash,
                 });
               }}
-              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-3 py-1.5 text-xs font-medium transition ${
                 isPushed
-                  ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
-                  : "bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-50"
+                  ? "bg-kine-sage/15 text-kine-sage-text ring-1 ring-kine-sage/35"
+                  : isTop
+                    ? "bg-kine-accent font-semibold text-kine-on-accent hover:bg-kine-accent-hover disabled:opacity-45"
+                    : "border border-kine-line/18 bg-kine-surface-2 text-kine-body hover:border-kine-accent hover:text-kine-accent-text disabled:opacity-45"
               }`}
             >
               {isPushed ? (
@@ -567,7 +642,16 @@ export function DiscoverPage() {
         },
       }),
     ],
-    [expandedRowIds, pushingKey, pushedKeys, pushMutation, detail, selectedItem],
+    [
+      expandedRowIds,
+      pushingKey,
+      pushedKeys,
+      pushMutation,
+      detail,
+      selectedItem,
+      topScoreKey,
+      maxScoreCeiling,
+    ],
   );
 
   const scoredTable = useReactTable({
@@ -582,75 +666,56 @@ export function DiscoverPage() {
   const rssColumns = useMemo(
     () => [
       rssColumnHelper.accessor("title", {
-        header: "标题 / 副标题",
+        header: "标题 / 规格铭牌",
         cell: (info) => {
           const row = info.row.original;
+          const pm = promoMeta(row.promo);
+          const specParts = [
+            row.parsed?.resolution,
+            row.parsed?.source,
+            row.parsed?.hdr,
+            row.parsed?.release_group,
+            row.parsed?.has_chinese_sub ? "中字" : null,
+          ].filter(Boolean) as string[];
+
           return (
-            <div className="max-w-lg space-y-1">
+            <div className="max-w-2xl space-y-1">
               <div className="flex items-start gap-1.5">
-                <span className="break-all text-xs font-medium text-slate-100">{row.title}</span>
+                <span className="font-tech break-all text-xs text-kine-ink">{row.title}</span>
                 {row.details_url && (
                   <a
                     href={row.details_url}
                     target="_blank"
                     rel="noreferrer"
-                    className="mt-0.5 shrink-0 text-slate-500 hover:text-indigo-400"
+                    className="mt-0.5 shrink-0 text-kine-faint hover:text-kine-accent"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 )}
               </div>
-              {row.subtitle && <div className="text-[11px] text-slate-400">{row.subtitle}</div>}
-              <div className="flex flex-wrap gap-1">
+              {row.subtitle && <div className="text-[11px] text-kine-secondary">{row.subtitle}</div>}
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-tech text-[10px]">
+                <span className="rounded-[2px] border border-kine-line/20 bg-kine-bg px-1.5 py-0.5 uppercase text-kine-body">
+                  {row.site_code}
+                </span>
                 {row.imdb_id && (
-                  <Badge className="bg-amber-500/10 font-mono text-amber-300 ring-amber-500/25">
-                    {row.imdb_id}
-                  </Badge>
+                  <span className="text-kine-accent/90">{row.imdb_id}</span>
                 )}
-                {row.parsed?.resolution && (
-                  <Badge className="bg-indigo-500/15 text-indigo-300 ring-indigo-500/30">
-                    {row.parsed.resolution}
-                  </Badge>
-                )}
-                {row.parsed?.release_group && (
-                  <Badge className="bg-emerald-500/15 text-emerald-300 ring-emerald-500/30">
-                    {row.parsed.release_group}
-                  </Badge>
-                )}
-                {row.parsed?.has_chinese_sub && (
-                  <Badge className="bg-amber-500/15 text-amber-300 ring-amber-500/30">中字</Badge>
+                {specParts.length > 0 && (
+                  <span className="text-kine-secondary">{specParts.join(" · ")}</span>
                 )}
                 {row.parsed?.season != null && (
-                  <Badge className="bg-slate-800 font-mono text-slate-300 ring-slate-700">
+                  <Badge className="bg-kine-surface-2 text-kine-body ring-kine-line/15 font-tech">
                     {formatEpisodeCode(row.parsed.season, row.parsed.episodes[0] ?? null)}
                   </Badge>
                 )}
+                {pm && <Badge className={pm.className}>{pm.label}</Badge>}
+                {row.has_hr && (
+                  <Badge className="bg-kine-crimson/18 text-kine-crimson-text ring-kine-crimson/40 font-tech">
+                    H&amp;R
+                  </Badge>
+                )}
               </div>
-            </div>
-          );
-        },
-      }),
-      rssColumnHelper.accessor("site_code", {
-        header: "站点",
-        cell: (info) => (
-          <Badge className="bg-slate-800 font-mono text-slate-200 ring-slate-700">
-            {info.getValue()}
-          </Badge>
-        ),
-      }),
-      rssColumnHelper.display({
-        id: "rss_promo",
-        header: "促销 / HR",
-        cell: (info) => {
-          const row = info.row.original;
-          const pm = promoMeta(row.promo);
-          return (
-            <div className="flex flex-wrap gap-1">
-              {pm && <Badge className={pm.className}>{pm.label}</Badge>}
-              {row.has_hr && (
-                <Badge className="bg-rose-500/15 text-rose-300 ring-rose-500/35">H&amp;R</Badge>
-              )}
-              {!pm && !row.has_hr && <span className="text-xs text-slate-500">常规</span>}
             </div>
           );
         },
@@ -658,7 +723,7 @@ export function DiscoverPage() {
       rssColumnHelper.accessor("size_bytes", {
         header: "体积",
         cell: (info) => (
-          <span className="whitespace-nowrap font-mono text-xs text-slate-200">
+          <span className="whitespace-nowrap font-tech text-xs text-kine-ink">
             {formatBytes(info.getValue())}
           </span>
         ),
@@ -666,13 +731,13 @@ export function DiscoverPage() {
       rssColumnHelper.accessor("seeders", {
         header: "做种",
         cell: (info) => (
-          <span className="font-mono text-xs text-emerald-300">{info.getValue()}</span>
+          <span className="font-tech text-xs text-kine-sage">{info.getValue()}</span>
         ),
       }),
       rssColumnHelper.accessor("fetched_at", {
         header: "抓取时间",
         cell: (info) => (
-          <span className="whitespace-nowrap font-mono text-[11px] text-slate-400">
+          <span className="whitespace-nowrap font-tech text-[11px] text-kine-muted">
             {formatDateTime(info.row.original.published_at ?? info.getValue()).slice(5, 16)}
           </span>
         ),
@@ -703,10 +768,10 @@ export function DiscoverPage() {
                   info_hash: row.info_hash,
                 });
               }}
-              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-2.5 py-1.5 text-xs font-medium transition ${
                 isPushed
-                  ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
-                  : "bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-50"
+                  ? "bg-kine-sage/15 text-kine-sage-text ring-1 ring-kine-sage/35"
+                  : "border border-kine-line/18 bg-kine-surface-2 text-kine-body hover:border-kine-accent hover:text-kine-accent-text disabled:opacity-45"
               }`}
             >
               {isPushed ? (
@@ -735,23 +800,23 @@ export function DiscoverPage() {
   const showingScoredView = selectedItem != null || directKeyword != null;
 
   return (
-    <div className="space-y-6">
+    <div className="divide-y divide-kine-line/10">
       {/* Page Header & Tab Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-kine-surface px-5 py-4">
         <div>
-          <h2 className="text-xl font-semibold text-white">发现与多站聚合选种</h2>
-          <p className="text-xs text-slate-400">
-            TMDB 元数据检索 · 双层检索（RSS 本地缓存 + 限速 IMDb 实查）· 硬过滤与加权打分明细
-          </p>
+          <div className="font-tech text-[10px] uppercase tracking-[0.22em] text-kine-accent">
+            02 // CURATION &amp; SCORING DECK
+          </div>
+          <h2 className="mt-0.5 font-editorial text-xl text-kine-ink">发现与多站聚合选种</h2>
         </div>
-        <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1">
+        <div className="inline-flex rounded border border-kine-line/14 bg-kine-bg p-0.5">
           <button
             type="button"
             onClick={() => setActiveTab("tmdb")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-[3px] px-3 py-1.5 text-xs font-medium transition ${
               activeTab === "tmdb"
-                ? "bg-indigo-600 text-white"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-kine-accent text-kine-on-accent"
+                : "text-kine-muted hover:text-kine-body"
             }`}
           >
             <Sparkles className="h-3.5 w-3.5" />
@@ -760,10 +825,10 @@ export function DiscoverPage() {
           <button
             type="button"
             onClick={() => setActiveTab("rss")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-[3px] px-3 py-1.5 text-xs font-medium transition ${
               activeTab === "rss"
-                ? "bg-indigo-600 text-white"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-kine-accent text-kine-on-accent"
+                : "text-kine-muted hover:text-kine-body"
             }`}
           >
             <Rss className="h-3.5 w-3.5" />
@@ -774,17 +839,17 @@ export function DiscoverPage() {
 
       {actionBanner && (
         <div
-          className={`flex items-center justify-between rounded-lg border px-4 py-2.5 text-xs ${
+          className={`flex items-center justify-between px-5 py-2.5 text-xs ${
             actionBanner.ok
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-              : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+              ? "bg-kine-banner-ok text-kine-sage-text"
+              : "bg-kine-banner-err text-kine-crimson-text"
           }`}
         >
           <span>{actionBanner.text}</span>
           <button
             type="button"
             onClick={() => setActionBanner(null)}
-            className="text-slate-400 hover:text-white"
+            className="font-tech text-[10px] text-kine-secondary hover:text-kine-ink"
           >
             关闭
           </button>
@@ -793,10 +858,10 @@ export function DiscoverPage() {
 
       {/* TAB 1: TMDB DISCOVER & MULTI-SITE SCORED SEARCH */}
       {activeTab === "tmdb" && (
-        <div className="space-y-5">
-          {/* Search Bar */}
+        <div className="divide-y divide-kine-line/10">
+          {/* Flush Hairline Search Bar */}
           <form
-            className="flex flex-wrap items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5"
+            className="flex flex-wrap items-center gap-2.5 bg-kine-dock px-5 py-3.5"
             onSubmit={(e) => {
               e.preventDefault();
               const q = queryInput.trim();
@@ -807,17 +872,17 @@ export function DiscoverPage() {
             }}
           >
             <div className="relative min-w-[240px] flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-kine-muted" />
               <input
                 type="text"
                 value={queryInput}
                 onChange={(e) => setQueryInput(e.target.value)}
                 placeholder="输入影片中文名、原名或年份，例如：沙丘、Dune、繁花..."
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                className="kine-input pl-9"
               />
             </div>
 
-            <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-xs">
+            <div className="inline-flex rounded border border-kine-line/14 bg-kine-bg p-0.5 text-xs">
               {(
                 [
                   { id: "all", label: "全部" },
@@ -829,10 +894,10 @@ export function DiscoverPage() {
                   key={opt.id}
                   type="button"
                   onClick={() => setMediaFilter(opt.id)}
-                  className={`rounded-md px-3 py-1.5 font-medium transition ${
+                  className={`rounded-[2px] px-3 py-1 font-medium transition ${
                     mediaFilter === opt.id
-                      ? "bg-indigo-600 text-white"
-                      : "text-slate-400 hover:text-slate-200"
+                      ? "bg-kine-accent/18 text-kine-accent-text"
+                      : "text-kine-muted hover:text-kine-body"
                   }`}
                 >
                   {opt.label}
@@ -840,10 +905,7 @@ export function DiscoverPage() {
               ))}
             </div>
 
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-indigo-500"
-            >
+            <button type="submit" className="kine-btn-primary px-4 py-2">
               <Search className="h-3.5 w-3.5" />
               搜 TMDB
             </button>
@@ -858,17 +920,18 @@ export function DiscoverPage() {
                 setDirectKeyword(q);
               }}
               title="跳过 TMDB 直接按关键字聚合搜索已启用 PT 站点"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-indigo-500 hover:text-indigo-300 disabled:opacity-40"
+              className="kine-btn-ghost py-2"
             >
-              <Flame className="h-3.5 w-3.5" />
+              <Flame className="h-3.5 w-3.5 text-kine-accent" />
               直搜 PT 站
             </button>
           </form>
 
           {/* Detail + Scored Results Workspace */}
           {showingScoredView ? (
-            <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="divide-y divide-kine-line/10">
+              {/* Control Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-kine-surface px-5 py-3">
                 <button
                   type="button"
                   onClick={() => {
@@ -876,26 +939,25 @@ export function DiscoverPage() {
                     setDirectKeyword(null);
                     setExpandedRowIds({});
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 transition hover:border-indigo-500 hover:text-white"
+                  className="kine-btn-ghost py-1.5"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   返回影片列表
                 </button>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="inline-flex items-center gap-1.5 text-xs text-slate-400">
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                    <span>打分档位：</span>
+                  <div className="inline-flex items-center gap-1.5 text-xs text-kine-secondary">
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-kine-accent" />
                     <select
                       value={profileId ?? ""}
                       onChange={(e) =>
                         setProfileId(e.target.value ? Number(e.target.value) : undefined)
                       }
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+                      className="kine-select"
                     >
                       {profiles.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name}
+                          档位：{p.name}
                           {p.is_default ? "（默认）" : ""}
                         </option>
                       ))}
@@ -909,7 +971,7 @@ export function DiscoverPage() {
                         setDownloaderId(e.target.value ? Number(e.target.value) : undefined)
                       }
                       title="推送目标 Transmission 实例"
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+                      className="kine-select"
                     >
                       {downloaders
                         .filter((d) => d.enabled)
@@ -925,7 +987,7 @@ export function DiscoverPage() {
                     type="button"
                     disabled={searchTorrentsMutation.isPending}
                     onClick={() => rerunSearch(false)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 transition hover:border-indigo-500 hover:text-indigo-300 disabled:opacity-50"
+                    className="kine-btn-ghost py-1.5"
                   >
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${searchTorrentsMutation.isPending ? "animate-spin" : ""}`}
@@ -935,55 +997,58 @@ export function DiscoverPage() {
                 </div>
               </div>
 
-              {/* TMDB Detail Header Card */}
+              {/* TMDB Detail Ambient Spotlight Header */}
               {selectedItem && (
-                <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
-                  <div className="flex flex-col gap-4 sm:flex-row">
-                    <div className="h-36 w-24 shrink-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
-                      {tmdbPosterUrl(detail?.poster_path ?? selectedItem.poster_path, "w185") ? (
-                        <img
-                          src={
-                            tmdbPosterUrl(detail?.poster_path ?? selectedItem.poster_path, "w185")!
-                          }
-                          alt={selectedItem.title}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-slate-600">
-                          <Film className="h-7 w-7" />
-                        </div>
-                      )}
+                <div className="relative overflow-hidden bg-kine-surface px-5 py-5">
+                  <div
+                    className="pointer-events-none absolute -right-20 -top-20 h-60 w-60 rounded-full opacity-18 blur-3xl"
+                    style={{ background: "var(--kine-accent)" }}
+                  />
+                  <div className="relative z-10 flex flex-col gap-5 sm:flex-row">
+                    <div className="h-36 w-24 shrink-0 overflow-hidden rounded-[2px] border border-kine-line/15 bg-kine-bg p-0.5">
+                      <MediaPoster
+                        title={detail?.title ?? selectedItem.title}
+                        originalTitle={detail?.original_title ?? selectedItem.original_title}
+                        year={detail?.year ?? selectedItem.year}
+                        mediaType={detail?.media_type ?? selectedItem.media_type}
+                        posterPath={detail?.poster_path ?? selectedItem.poster_path}
+                        size="w185"
+                        compact
+                        className="h-full w-full"
+                      />
                     </div>
 
                     <div className="min-w-0 flex-1 space-y-2.5">
                       <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="text-lg font-semibold text-white">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-baseline gap-2.5">
+                            <h3 className="font-editorial text-2xl text-kine-ink">
                               {detail?.title ?? selectedItem.title}
                             </h3>
                             {(detail?.year ?? selectedItem.year) && (
-                              <span className="font-mono text-xs text-slate-400">
+                              <span className="font-tech text-xs text-kine-muted">
                                 ({detail?.year ?? selectedItem.year})
                               </span>
                             )}
-                            <Badge className="bg-indigo-500/15 text-indigo-300 ring-indigo-500/30">
+                            <Badge className="bg-kine-surface-2 text-kine-body ring-kine-line/15 font-tech">
                               {(detail?.media_type ?? selectedItem.media_type) === "tv"
-                                ? "剧集"
-                                : "电影"}
+                                ? "TV SERIES"
+                                : "FILM"}
                             </Badge>
                             {detail?.imdb_id && (
-                              <Badge className="bg-amber-500/15 font-mono text-amber-300 ring-amber-500/30">
+                              <Badge className="bg-kine-accent/14 text-kine-accent-text ring-kine-accent/35 font-tech">
                                 {detail.imdb_id}
                               </Badge>
                             )}
                           </div>
-                          {(detail?.original_title ?? selectedItem.original_title) && (
-                            <div className="mt-0.5 text-xs text-slate-400">
-                              {detail?.original_title ?? selectedItem.original_title} · TMDB #
-                              {selectedItem.tmdb_id}
-                            </div>
-                          )}
+                          <div className="font-tech text-[11px] text-kine-muted">
+                            {(detail?.original_title ?? selectedItem.original_title) && (
+                              <span className="font-editorial italic text-xs text-kine-secondary">
+                                {detail?.original_title ?? selectedItem.original_title} ·{" "}
+                              </span>
+                            )}
+                            TMDB #{selectedItem.tmdb_id}
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
@@ -993,7 +1058,7 @@ export function DiscoverPage() {
                               onChange={(e) =>
                                 setSelectedSeason(e.target.value ? Number(e.target.value) : null)
                               }
-                              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+                              className="kine-select"
                             >
                               <option value="">整剧（全季）</option>
                               {detail.seasons.map((s) => (
@@ -1012,22 +1077,24 @@ export function DiscoverPage() {
                               setActionBanner(null);
                               subscribeMutation.mutate();
                             }}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                            className="kine-btn-primary py-1.5"
                           >
                             <BookmarkPlus className="h-3.5 w-3.5" />
-                            {subscribeMutation.isPending ? "订阅中..." : "添加订阅"}
+                            {subscribeMutation.isPending ? "订阅中..." : "加入追更订阅"}
                           </button>
                         </div>
                       </div>
 
                       {tmdbDetailQuery.isLoading ? (
-                        <div className="text-xs text-slate-500">正在加载 TMDB 详情与 IMDb ID...</div>
+                        <div className="font-tech text-xs text-kine-muted">
+                          正在加载 TMDB 详情与 IMDb ID...
+                        </div>
                       ) : tmdbDetailQuery.error ? (
-                        <div className="text-xs text-rose-300">
+                        <div className="text-xs text-kine-crimson-text">
                           获取详情失败：{extractErrorMessage(tmdbDetailQuery.error)}
                         </div>
                       ) : (
-                        <p className="line-clamp-3 text-xs leading-relaxed text-slate-300">
+                        <p className="line-clamp-3 max-w-4xl text-xs leading-relaxed text-kine-secondary">
                           {detail?.overview || selectedItem.overview || "暂无简介"}
                         </p>
                       )}
@@ -1037,21 +1104,22 @@ export function DiscoverPage() {
               )}
 
               {directKeyword && !selectedItem && (
-                <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-3 text-xs text-slate-300">
-                  <span>
-                    直搜关键字：<span className="font-semibold text-white">{directKeyword}</span>
+                <div className="bg-kine-surface px-5 py-3 text-xs text-kine-secondary">
+                  直搜关键字：
+                  <span className="ml-1 font-tech font-semibold text-kine-ink">
+                    {directKeyword}
                   </span>
                 </div>
               )}
 
               {/* Site Errors */}
               {siteErrors.length > 0 && (
-                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+                <div className="bg-kine-banner-warn px-5 py-3 text-xs text-kine-accent-text">
                   <div className="flex items-center gap-1.5 font-medium">
-                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-kine-accent" />
                     部分站点查询异常（其余正常站点结果已展示）：
                   </div>
-                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-amber-300/90">
+                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-tech text-[11px] text-kine-accent-text">
                     {siteErrors.map((se, i) => (
                       <span key={i}>
                         [{se.site_code}] {se.error}
@@ -1061,17 +1129,19 @@ export function DiscoverPage() {
                 </div>
               )}
 
-              {/* Scored Results TanStack Table */}
-              <div className="rounded-xl border border-slate-800 bg-slate-900/70">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
+              {/* Scored Results Precision Table */}
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-kine-line/10 bg-kine-surface px-5 py-3">
                   <div className="flex items-center gap-3">
-                    <h3 className="text-sm font-medium text-white">多站聚合选种结果</h3>
-                    <span className="text-xs text-slate-400">
-                      通过硬过滤 <strong className="text-emerald-300">{passedCount}</strong> 条
+                    <span className="font-tech text-[10px] uppercase tracking-[0.2em] text-kine-secondary">
+                      多站聚合选种结果
+                    </span>
+                    <span className="font-tech text-xs text-kine-muted">
+                      通过 <strong className="text-kine-sage">{passedCount}</strong>
                       {rejectedCount > 0 && (
                         <>
                           {" "}
-                          · 已淘汰 <strong className="text-rose-300">{rejectedCount}</strong> 条
+                          · 淘汰 <strong className="text-kine-crimson-text">{rejectedCount}</strong>
                         </>
                       )}
                     </span>
@@ -1079,10 +1149,10 @@ export function DiscoverPage() {
                   <button
                     type="button"
                     onClick={() => setShowRejected((v) => !v)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition ${
+                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs transition ${
                       showRejected
-                        ? "border-rose-500/40 bg-rose-500/10 text-rose-300"
-                        : "border-slate-700 bg-slate-950/60 text-slate-400 hover:text-slate-200"
+                        ? "border-kine-crimson/50 bg-kine-crimson/14 text-kine-crimson-text"
+                        : "border-kine-line/14 bg-kine-bg text-kine-secondary hover:border-kine-accent/50 hover:text-kine-ink"
                     }`}
                   >
                     {showRejected ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
@@ -1091,26 +1161,26 @@ export function DiscoverPage() {
                 </div>
 
                 {searchTorrentsMutation.isPending ? (
-                  <div className="p-10 text-center text-sm text-slate-400">
+                  <div className="p-12 text-center font-tech text-xs tracking-wider text-kine-muted">
                     正在跨站限速查询并执行硬过滤与加权打分...
                   </div>
                 ) : searchTorrentsMutation.error ? (
-                  <div className="p-6 text-sm text-rose-300">
+                  <div className="p-6 text-sm text-kine-crimson-text">
                     聚合搜种失败：{extractErrorMessage(searchTorrentsMutation.error)}
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
-                      <thead className="border-b border-slate-800 bg-slate-950/40 text-xs text-slate-400">
+                      <thead className="border-b border-kine-line/10 bg-kine-dock font-tech text-[10px] uppercase tracking-wider text-kine-muted">
                         {scoredTable.getHeaderGroups().map((hg) => (
                           <tr key={hg.id}>
                             {hg.headers.map((header) => (
-                              <th key={header.id} className="px-4 py-3 font-medium">
+                              <th key={header.id} className="px-4 py-2.5 font-medium">
                                 {header.column.getCanSort() ? (
                                   <button
                                     type="button"
                                     onClick={header.column.getToggleSortingHandler()}
-                                    className="inline-flex items-center gap-1 hover:text-slate-200"
+                                    className="inline-flex items-center gap-1 hover:text-kine-ink"
                                   >
                                     {flexRender(
                                       header.column.columnDef.header,
@@ -1126,10 +1196,10 @@ export function DiscoverPage() {
                           </tr>
                         ))}
                       </thead>
-                      <tbody className="divide-y divide-slate-800/70">
+                      <tbody className="divide-y divide-kine-line/8">
                         {scoredTable.getRowModel().rows.length === 0 ? (
                           <tr>
-                            <td colSpan={8} className="px-5 py-10 text-center text-xs text-slate-500">
+                            <td colSpan={5} className="px-5 py-12 text-center text-xs text-kine-muted">
                               {rawScoredResults.length > 0
                                 ? `全部 ${rawScoredResults.length} 条种子被当前硬过滤规则淘汰，可点击右上角「显示已淘汰」查看原因`
                                 : "暂未在已启用站点中找到匹配种子，请确认已配置并启用 PT 站点"}
@@ -1140,64 +1210,77 @@ export function DiscoverPage() {
                             const orig = row.original;
                             const rowKey = `${orig.item.site_id}:${orig.item.site_torrent_id}`;
                             const isExpanded = !!expandedRowIds[rowKey];
+                            const isTop = topScoreKey === rowKey;
                             return (
                               <Fragment key={row.id}>
                                 <tr
-                                  className={`transition hover:bg-slate-800/30 ${
-                                    !orig.passed ? "bg-rose-950/10 opacity-75" : ""
+                                  className={`transition ${
+                                    !orig.passed
+                                      ? "bg-kine-banner-err/70 opacity-65"
+                                      : isTop
+                                        ? "bg-kine-surface-active"
+                                        : "hover:bg-kine-surface-2"
                                   }`}
                                 >
                                   {row.getVisibleCells().map((cell) => (
-                                    <td key={cell.id} className="px-4 py-3 align-top">
+                                    <td key={cell.id} className="px-4 py-3.5 align-top">
                                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                                     </td>
                                   ))}
                                 </tr>
                                 {isExpanded && (
-                                  <tr className="bg-slate-950/60">
-                                    <td colSpan={8} className="px-5 py-3">
-                                      <div className="space-y-2 text-xs">
+                                  <tr className="bg-kine-dock">
+                                    <td colSpan={5} className="px-5 py-4">
+                                      <div className="space-y-3 text-xs">
                                         {orig.reject_reasons.length > 0 && (
-                                          <div className="flex flex-wrap items-center gap-2 text-rose-300">
-                                            <span className="font-medium">淘汰原因：</span>
+                                          <div className="flex flex-wrap items-center gap-2 text-kine-crimson-text">
+                                            <span className="font-medium">硬过滤淘汰：</span>
                                             {orig.reject_reasons.map((r, i) => (
                                               <Badge
                                                 key={i}
-                                                className="bg-rose-500/15 text-rose-300 ring-rose-500/30"
+                                                className="bg-kine-crimson/16 text-kine-crimson-text ring-kine-crimson/35"
                                               >
                                                 {r}
                                               </Badge>
                                             ))}
                                           </div>
                                         )}
-                                        <div className="flex flex-wrap items-center gap-2">
-                                          <span className="font-medium text-slate-400">
-                                            加权打分明细：
-                                          </span>
+                                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                                           {orig.breakdown.length === 0 ? (
-                                            <span className="text-slate-500">无加分项</span>
+                                            <span className="text-kine-faint">无加分项</span>
                                           ) : (
                                             orig.breakdown.map((f, i) => (
-                                              <span
-                                                key={i}
-                                                className="inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px]"
-                                              >
-                                                <span className="text-slate-500">
-                                                  {dimensionLabel(f.dimension)}
-                                                </span>
-                                                <span className="text-slate-200">{f.label}</span>
-                                                <span
-                                                  className={`font-mono font-semibold ${
-                                                    f.points >= 0
-                                                      ? "text-emerald-400"
-                                                      : "text-rose-400"
-                                                  }`}
-                                                >
-                                                  {f.points >= 0
-                                                    ? `+${f.points.toFixed(1)}`
-                                                    : f.points.toFixed(1)}
-                                                </span>
-                                              </span>
+                                              <div key={i} className="space-y-1">
+                                                <div className="flex items-center justify-between font-tech text-[11px]">
+                                                  <span className="truncate text-kine-secondary">
+                                                    {dimensionLabel(f.dimension)} ·{" "}
+                                                    <span className="text-kine-body">{f.label}</span>
+                                                  </span>
+                                                  <span
+                                                    className={`ml-2 shrink-0 ${
+                                                      f.points >= 0
+                                                        ? "text-kine-accent"
+                                                        : "text-kine-crimson-text"
+                                                    }`}
+                                                  >
+                                                    {f.points >= 0
+                                                      ? `+${f.points.toFixed(1)}`
+                                                      : f.points.toFixed(1)}
+                                                  </span>
+                                                </div>
+                                                <div className="h-1 w-full bg-kine-track">
+                                                  <div
+                                                    className={`h-full ${
+                                                      f.points >= 0
+                                                        ? "bg-kine-accent/85"
+                                                        : "bg-kine-crimson"
+                                                    }`}
+                                                    style={{
+                                                      width: `${Math.min(100, (Math.abs(f.points) / 40) * 100)}%`,
+                                                    }}
+                                                  />
+                                                </div>
+                                              </div>
                                             ))
                                           )}
                                         </div>
@@ -1216,100 +1299,82 @@ export function DiscoverPage() {
               </div>
             </div>
           ) : (
-            /* TMDB Poster Grid */
-            <div>
+            /* TMDB Framed Poster Grid */
+            <div className="p-5">
               {tmdbSearchQuery.isFetching ? (
-                <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-10 text-center text-sm text-slate-400">
-                  正在检索 TMDB 影视库...
+                <div className="py-16 text-center font-tech text-xs tracking-wider text-kine-muted">
+                  SEARCHING TMDB CATALOG...
                 </div>
               ) : tmdbSearchQuery.error ? (
-                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-300">
+                <div className="rounded border border-kine-crimson/40 bg-kine-crimson/12 p-4 text-xs text-kine-crimson-text">
                   TMDB 搜索失败：{extractErrorMessage(tmdbSearchQuery.error)}
                   （请确认已在系统设置中填写 TMDB API Key，或使用「直搜 PT 站」）
                 </div>
               ) : !submittedQuery ? (
-                <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-12 text-center">
-                  <Film className="mx-auto h-9 w-9 text-indigo-400/70" />
-                  <p className="mt-3 text-sm font-medium text-slate-200">
-                    搜索电影或剧集，开启跨站智能选种
+                <div className="border border-kine-line/10 bg-kine-surface px-6 py-16 text-center">
+                  <Film className="mx-auto h-8 w-8 text-kine-accent/70" />
+                  <p className="mt-3 font-editorial text-lg text-kine-ink">
+                    搜索电影或剧集，开启跨站精密选种
                   </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    点击任意 TMDB 海报卡片，系统将自动提取 IMDb ID 并发检索已启用 PT 站点，呈现完整评分明细
+                  <p className="mt-1.5 text-xs text-kine-muted">
+                    点选任意 TMDB 影片海报后，系统自动提取 IMDb ID 并发检索已启用站点，并生成 VU 评分拆解
                   </p>
                 </div>
               ) : (tmdbSearchQuery.data?.length ?? 0) === 0 ? (
-                <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-10 text-center text-sm text-slate-400">
+                <div className="py-16 text-center text-xs text-kine-muted">
                   未在 TMDB 中找到与「{submittedQuery}」匹配的影片
                 </div>
               ) : (
-                <div className="grid gap-4 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-                  {tmdbSearchQuery.data!.map((item) => {
-                    const poster = tmdbPosterUrl(item.poster_path, "w342");
-                    return (
-                      <button
-                        key={`${item.media_type}-${item.tmdb_id}`}
-                        type="button"
-                        onClick={() => {
-                          setActionBanner(null);
-                          setExpandedRowIds({});
-                          setSelectedItem(item);
-                        }}
-                        className="group flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/80 text-left transition hover:-translate-y-0.5 hover:border-indigo-500/60 hover:shadow-lg hover:shadow-indigo-950/30"
-                      >
-                        <div className="relative aspect-[2/3] w-full overflow-hidden bg-slate-950">
-                          {poster ? (
-                            <img
-                              src={poster}
-                              alt={item.title}
-                              loading="lazy"
-                              className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-slate-700">
-                              {item.media_type === "tv" ? (
-                                <Tv className="h-10 w-10" />
-                              ) : (
-                                <Film className="h-10 w-10" />
-                              )}
-                            </div>
-                          )}
-                          <div className="absolute left-2 top-2">
-                            <Badge
-                              className={
-                                item.media_type === "tv"
-                                  ? "bg-sky-950/85 text-sky-300 ring-sky-500/40 backdrop-blur"
-                                  : "bg-indigo-950/85 text-indigo-300 ring-indigo-500/40 backdrop-blur"
-                              }
-                            >
-                              {item.media_type === "tv" ? "剧集" : "电影"}
-                            </Badge>
-                          </div>
-                          {item.vote_average > 0 && (
-                            <div className="absolute right-2 top-2 inline-flex items-center gap-0.5 rounded-md bg-slate-950/80 px-1.5 py-0.5 font-mono text-[11px] font-medium text-amber-300 ring-1 ring-amber-500/30 backdrop-blur">
-                              <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                              {item.vote_average.toFixed(1)}
-                            </div>
-                          )}
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                  {tmdbSearchQuery.data!.map((item) => (
+                    <button
+                      key={`${item.media_type}-${item.tmdb_id}`}
+                      type="button"
+                      onClick={() => {
+                        setActionBanner(null);
+                        setExpandedRowIds({});
+                        setSelectedItem(item);
+                      }}
+                      className="group flex flex-col overflow-hidden rounded border border-kine-line/12 bg-kine-surface text-left transition hover:-translate-y-0.5 hover:border-kine-accent/60"
+                    >
+                      <div className="relative aspect-[2/3] w-full overflow-hidden bg-kine-bg p-1">
+                        <MediaPoster
+                          title={item.title}
+                          originalTitle={item.original_title}
+                          year={item.year}
+                          mediaType={item.media_type}
+                          posterPath={item.poster_path}
+                          size="w342"
+                          className="h-full w-full transition duration-300 group-hover:scale-[1.03]"
+                        />
+                        <div className="absolute left-2.5 top-2.5">
+                          <Badge className="bg-[#0D0C0A]/82 text-[#FAF4E8] ring-[#F4ECDE]/25 font-tech backdrop-blur-sm">
+                            {item.media_type === "tv" ? "TV" : "FILM"}
+                          </Badge>
                         </div>
-                        <div className="flex flex-1 flex-col p-3">
-                          <div className="line-clamp-1 text-sm font-medium text-white group-hover:text-indigo-300">
-                            {item.title}
+                        {item.vote_average > 0 && (
+                          <div className="absolute right-2.5 top-2.5 inline-flex items-center gap-0.5 rounded-[2px] bg-[#0D0C0A]/82 px-1.5 py-0.5 font-tech text-[10px] font-medium text-[#F6D48A] ring-1 ring-[#E0AC48]/40 backdrop-blur-sm">
+                            <Star className="h-2.5 w-2.5 fill-[#E0AC48] text-[#E0AC48]" />
+                            {item.vote_average.toFixed(1)}
                           </div>
-                          <div className="mt-0.5 flex items-center justify-between gap-1 text-[11px] text-slate-400">
-                            <span className="truncate">{item.original_title || "—"}</span>
-                            <span className="shrink-0 font-mono text-slate-500">
-                              {item.year ?? ""}
-                            </span>
-                          </div>
-                          {item.overview && (
-                            <p className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-slate-500">
-                              {item.overview}
-                            </p>
-                          )}
+                        )}
+                      </div>
+                      <div className="flex flex-1 flex-col p-3">
+                        <div className="font-editorial line-clamp-1 text-sm font-medium text-kine-ink group-hover:text-kine-accent-text">
+                          {item.title}
                         </div>
-                      </button>
-                    );
-                  })}
+                        <div className="mt-0.5 flex items-center justify-between gap-1 font-tech text-[10px] text-kine-muted">
+                          <span className="truncate">{item.original_title || "—"}</span>
+                          <span className="shrink-0">{item.year ?? ""}</span>
+                        </div>
+                        {item.overview && (
+                          <p className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-kine-faint">
+                            {item.overview}
+                          </p>
+                        )}
+                      </div>
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
@@ -1319,75 +1384,74 @@ export function DiscoverPage() {
 
       {/* TAB 2: LOCAL RSS FTS5 FAST SEARCH */}
       {activeTab === "rss" && (
-        <div className="space-y-4">
+        <div className="divide-y divide-kine-line/10">
           <form
-            className="flex flex-wrap items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5"
+            className="flex flex-wrap items-center gap-2.5 bg-kine-dock px-5 py-3.5"
             onSubmit={(e) => {
               e.preventDefault();
               setRssQuery(rssInput.trim());
             }}
           >
             <div className="relative min-w-[240px] flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-kine-muted" />
               <input
                 type="text"
                 value={rssInput}
                 onChange={(e) => setRssInput(e.target.value)}
                 placeholder="零风控查询本地 SQLite FTS5 RSS 缓存（留空显示最新入库 50 条）..."
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                className="kine-input pl-9"
               />
             </div>
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-indigo-500"
-            >
+            <button type="submit" className="kine-btn-primary px-4 py-2">
               <Rss className="h-3.5 w-3.5" />
               检索本地 RSS
             </button>
           </form>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70">
-            <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-              <h3 className="text-sm font-medium text-white">
+          <div>
+            <div className="flex items-center justify-between border-b border-kine-line/10 bg-kine-surface px-5 py-3">
+              <span className="font-tech text-[10px] uppercase tracking-[0.2em] text-kine-secondary">
                 本地 RSS 增量缓存{rssQuery ? ` · 关键词「${rssQuery}」` : " · 最新抓取"}
-              </h3>
-              <span className="text-xs text-slate-500">
+              </span>
+              <span className="font-tech text-[11px] text-kine-faint">
                 共 {rssSearchQuery.data?.length ?? 0} 条
               </span>
             </div>
 
             {rssSearchQuery.isLoading ? (
-              <div className="p-8 text-center text-sm text-slate-400">正在查询本地 RSS 缓存...</div>
+              <div className="p-10 text-center font-tech text-xs text-kine-muted">
+                正在查询本地 RSS 缓存...
+              </div>
             ) : rssSearchQuery.error ? (
-              <div className="p-6 text-sm text-rose-300">
+              <div className="p-6 text-xs text-kine-crimson-text">
                 RSS 检索失败：{extractErrorMessage(rssSearchQuery.error)}
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
-                  <thead className="border-b border-slate-800 bg-slate-950/40 text-xs text-slate-400">
+                  <thead className="border-b border-kine-line/10 bg-kine-dock font-tech text-[10px] uppercase tracking-wider text-kine-muted">
                     {rssTable.getHeaderGroups().map((hg) => (
                       <tr key={hg.id}>
                         {hg.headers.map((header) => (
-                          <th key={header.id} className="px-4 py-3 font-medium">
+                          <th key={header.id} className="px-4 py-2.5 font-medium">
                             {flexRender(header.column.columnDef.header, header.getContext())}
                           </th>
                         ))}
                       </tr>
                     ))}
                   </thead>
-                  <tbody className="divide-y divide-slate-800/70">
+                  <tbody className="divide-y divide-kine-line/8">
                     {rssTable.getRowModel().rows.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="px-5 py-10 text-center text-xs text-slate-500">
+                        <td colSpan={5} className="px-5 py-12 text-center text-xs text-kine-muted">
                           本地 RSS 缓存中暂无匹配记录
                         </td>
                       </tr>
                     ) : (
                       rssTable.getRowModel().rows.map((row) => (
-                        <tr key={row.id} className="hover:bg-slate-800/30">
+                        <tr key={row.id} className="hover:bg-kine-surface-2">
                           {row.getVisibleCells().map((cell) => (
-                            <td key={cell.id} className="px-4 py-3 align-top">
+                            <td key={cell.id} className="px-4 py-3.5 align-top">
                               {flexRender(cell.column.columnDef.cell, cell.getContext())}
                             </td>
                           ))}

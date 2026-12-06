@@ -99,24 +99,24 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
   });
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="divide-y divide-kine-line/10">
+      {/* Header & Sub-Nav */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-kine-surface px-5 py-4">
         <div>
-          <h2 className="text-xl font-semibold text-white">系统设置</h2>
-          <p className="text-xs text-slate-400">
-            所有密钥与下载器凭据均采用 AES-256-GCM 加密写入 SQLite
-          </p>
+          <div className="font-tech text-[10px] uppercase tracking-[0.22em] text-kine-accent">
+            06 // SYSTEM CONFIGURATION
+          </div>
+          <h2 className="mt-0.5 font-editorial text-xl text-kine-ink">系统设置</h2>
         </div>
 
-        {/* Settings Sub-Navigation */}
-        <div className="inline-flex flex-wrap rounded-xl border border-slate-800 bg-slate-900 p-1">
+        <div className="inline-flex flex-wrap rounded border border-kine-line/14 bg-kine-bg p-0.5">
           <button
             type="button"
             onClick={() => setActiveTab("general")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-[3px] px-3 py-1.5 text-xs font-medium transition ${
               activeTab === "general"
-                ? "bg-indigo-600 text-white"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-kine-accent text-kine-on-accent"
+                : "text-kine-muted hover:text-kine-body"
             }`}
           >
             <Settings2 className="h-3.5 w-3.5" />
@@ -125,10 +125,10 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
           <button
             type="button"
             onClick={() => setActiveTab("downloaders")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-[3px] px-3 py-1.5 text-xs font-medium transition ${
               activeTab === "downloaders"
-                ? "bg-indigo-600 text-white"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-kine-accent text-kine-on-accent"
+                : "text-kine-muted hover:text-kine-body"
             }`}
           >
             <HardDrive className="h-3.5 w-3.5" />
@@ -137,10 +137,10 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
           <button
             type="button"
             onClick={() => setActiveTab("scoring")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-[3px] px-3 py-1.5 text-xs font-medium transition ${
               activeTab === "scoring"
-                ? "bg-indigo-600 text-white"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-kine-accent text-kine-on-accent"
+                : "text-kine-muted hover:text-kine-body"
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -151,38 +151,40 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
 
       {/* TAB 1: GENERAL SETTINGS */}
       {activeTab === "general" && (
-        <>
+        <div className="p-5">
           {isLoading || !data ? (
-            <div className="text-sm text-slate-400">正在加载系统设置...</div>
+            <div className="py-10 font-tech text-xs text-kine-muted">
+              LOADING CONFIGURATION...
+            </div>
           ) : (
             <form
-              className="max-w-3xl space-y-6"
+              className="max-w-3xl space-y-5"
               onSubmit={(e) => {
                 e.preventDefault();
                 setFeedback(null);
                 saveMutation.mutate();
               }}
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-400">
-                  修改代理地址后双 HTTP 客户端将通过原子热切换立即生效
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs text-kine-muted">
+                  所有密钥均以 AES-256-GCM 写入 SQLite；修改代理后双 HTTP 客户端立即热切换
                 </span>
                 <button
                   type="submit"
                   disabled={saveMutation.isPending}
-                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:opacity-50"
+                  className="kine-btn-primary px-4 py-2"
                 >
-                  <Save className="h-4 w-4" />
+                  <Save className="h-3.5 w-3.5" />
                   {saveMutation.isPending ? "保存中..." : "保存配置"}
                 </button>
               </div>
 
               {feedback && (
                 <div
-                  className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-xs ${
+                  className={`flex items-center gap-2 rounded border px-4 py-2.5 text-xs ${
                     feedback.ok
-                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                      : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+                      ? "border-kine-sage/35 bg-kine-sage/10 text-kine-sage-text"
+                      : "border-kine-crimson/40 bg-kine-crimson/12 text-kine-crimson-text"
                   }`}
                 >
                   {feedback.ok && <Check className="h-4 w-4" />}
@@ -191,11 +193,13 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
               )}
 
               {/* 1. Proxy & TMDB */}
-              <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-                <h3 className="text-sm font-medium text-white">网络代理与 TMDB</h3>
+              <section className="space-y-4 rounded border border-kine-line/10 bg-kine-surface p-5">
+                <h3 className="font-tech text-[11px] uppercase tracking-[0.18em] text-kine-accent">
+                  01 // 网络代理与 TMDB
+                </h3>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="sm:col-span-2">
-                    <label className="mb-1.5 block text-xs text-slate-300">
+                    <label className="mb-1.5 block text-xs text-kine-secondary">
                       全局 HTTP / SOCKS5 代理地址（留空则清空代理）
                     </label>
                     <input
@@ -203,14 +207,14 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
                       placeholder="例如 http://127.0.0.1:7890 或 socks5h://127.0.0.1:1080"
                       value={proxyUrl}
                       onChange={(e) => setProxyUrl(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                      className="kine-input font-tech text-xs"
                     />
                   </div>
 
-                  <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 sm:col-span-2">
+                  <div className="flex items-center justify-between rounded border border-kine-line/10 bg-kine-bg px-3.5 py-2.5 sm:col-span-2">
                     <div>
-                      <div className="text-sm text-slate-200">TMDB 请求走代理</div>
-                      <div className="text-xs text-slate-500">
+                      <div className="text-xs font-medium text-kine-body">TMDB 请求走代理</div>
+                      <div className="text-[11px] text-kine-muted">
                         各 PT 站点会在站点管理页各自独立配置是否走代理
                       </div>
                     </div>
@@ -218,15 +222,15 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
                       type="checkbox"
                       checked={tmdbUseProxy}
                       onChange={(e) => setTmdbUseProxy(e.target.checked)}
-                      className="h-4 w-4 accent-indigo-500"
+                      className="kine-check"
                     />
                   </div>
 
                   <div className="sm:col-span-2">
-                    <label className="mb-1.5 flex items-center justify-between text-xs text-slate-300">
+                    <label className="mb-1.5 flex items-center justify-between text-xs text-kine-secondary">
                       <span>TMDB API Key（v3 / Read Access Token）</span>
                       {data.has_tmdb_api_key && (
-                        <span className="inline-flex items-center gap-1 text-emerald-400">
+                        <span className="inline-flex items-center gap-1 text-kine-sage">
                           <Lock className="h-3 w-3" /> 已加密存储（留空保持不变）
                         </span>
                       )}
@@ -238,31 +242,33 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
                       }
                       value={tmdbApiKey}
                       onChange={(e) => setTmdbApiKey(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                      className="kine-input font-tech text-xs"
                     />
                   </div>
                 </div>
               </section>
 
               {/* 2. Emby */}
-              <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-                <h3 className="text-sm font-medium text-white">Emby 媒体服务器</h3>
+              <section className="space-y-4 rounded border border-kine-line/10 bg-kine-surface p-5">
+                <h3 className="font-tech text-[11px] uppercase tracking-[0.18em] text-kine-accent">
+                  02 // Emby 媒体服务器
+                </h3>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-xs text-slate-300">Emby 地址</label>
+                    <label className="mb-1.5 block text-xs text-kine-secondary">Emby 地址</label>
                     <input
                       type="text"
                       placeholder="http://192.168.1.10:8096"
                       value={embyUrl}
                       onChange={(e) => setEmbyUrl(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                      className="kine-input font-tech text-xs"
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 flex items-center justify-between text-xs text-slate-300">
+                    <label className="mb-1.5 flex items-center justify-between text-xs text-kine-secondary">
                       <span>Emby API Key</span>
                       {data.has_emby_api_key && (
-                        <span className="text-emerald-400">已加密存储</span>
+                        <span className="text-kine-sage">已加密存储</span>
                       )}
                     </label>
                     <input
@@ -272,39 +278,41 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
                       }
                       value={embyApiKey}
                       onChange={(e) => setEmbyApiKey(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                      className="kine-input font-tech text-xs"
                     />
                   </div>
                 </div>
               </section>
 
               {/* 3. CookieCloud */}
-              <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-                <h3 className="text-sm font-medium text-white">CookieCloud 同步</h3>
+              <section className="space-y-4 rounded border border-kine-line/10 bg-kine-surface p-5">
+                <h3 className="font-tech text-[11px] uppercase tracking-[0.18em] text-kine-accent">
+                  03 // CookieCloud 同步
+                </h3>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-xs text-slate-300">运行模式</label>
+                    <label className="mb-1.5 block text-xs text-kine-secondary">运行模式</label>
                     <select
                       value={cookiecloudMode}
                       onChange={(e) => setCookiecloudMode(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                      className="kine-select w-full py-2 text-sm"
                     >
                       <option value="builtin">内置服务端（浏览器插件直推本程序）</option>
                       <option value="external">外部拉取（对接已有 CookieCloud 服务）</option>
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-xs text-slate-300">UUID（用户 KEY）</label>
+                    <label className="mb-1.5 block text-xs text-kine-secondary">UUID（用户 KEY）</label>
                     <input
                       type="text"
                       value={cookiecloudUuid}
                       onChange={(e) => setCookiecloudUuid(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                      className="kine-input font-tech text-xs"
                     />
                   </div>
                   {cookiecloudMode === "external" && (
                     <div className="sm:col-span-2">
-                      <label className="mb-1.5 block text-xs text-slate-300">
+                      <label className="mb-1.5 block text-xs text-kine-secondary">
                         外部 CookieCloud 地址
                       </label>
                       <input
@@ -312,15 +320,15 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
                         placeholder="https://cookiecloud.example.com"
                         value={cookiecloudExternalUrl}
                         onChange={(e) => setCookiecloudExternalUrl(e.target.value)}
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                        className="kine-input font-tech text-xs"
                       />
                     </div>
                   )}
                   <div className="sm:col-span-2">
-                    <label className="mb-1.5 flex items-center justify-between text-xs text-slate-300">
+                    <label className="mb-1.5 flex items-center justify-between text-xs text-kine-secondary">
                       <span>端到端加密密码</span>
                       {data.has_cookiecloud_password && (
-                        <span className="text-emerald-400">已加密存储</span>
+                        <span className="text-kine-sage">已加密存储</span>
                       )}
                     </label>
                     <input
@@ -332,64 +340,74 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
                       }
                       value={cookiecloudPassword}
                       onChange={(e) => setCookiecloudPassword(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                      className="kine-input font-tech text-xs"
                     />
                   </div>
                 </div>
               </section>
 
               {/* 4. Media Library & Naming Templates */}
-              <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-                <h3 className="text-sm font-medium text-white">硬链接目录与命名模板</h3>
+              <section className="space-y-4 rounded border border-kine-line/10 bg-kine-surface p-5">
+                <h3 className="font-tech text-[11px] uppercase tracking-[0.18em] text-kine-accent">
+                  04 // 硬链接目录与命名模板
+                </h3>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-xs text-slate-300">电影目录（Movies）</label>
+                    <label className="mb-1.5 block text-xs text-kine-secondary">电影目录（Movies）</label>
                     <input
                       type="text"
                       value={moviesDir}
                       onChange={(e) => setMoviesDir(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                      className="kine-input font-tech text-xs"
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-xs text-slate-300">剧集目录（TV）</label>
+                    <label className="mb-1.5 block text-xs text-kine-secondary">剧集目录（TV）</label>
                     <input
                       type="text"
                       value={tvDir}
                       onChange={(e) => setTvDir(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                      className="kine-input font-tech text-xs"
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="mb-1.5 block text-xs text-slate-300">电影命名模板</label>
+                    <label className="mb-1.5 block text-xs text-kine-secondary">电影命名模板</label>
                     <input
                       type="text"
                       value={movieTemplate}
                       onChange={(e) => setMovieTemplate(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                      className="kine-input font-tech text-xs"
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="mb-1.5 block text-xs text-slate-300">剧集命名模板</label>
+                    <label className="mb-1.5 block text-xs text-kine-secondary">剧集命名模板</label>
                     <input
                       type="text"
                       value={tvTemplate}
                       onChange={(e) => setTvTemplate(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                      className="kine-input font-tech text-xs"
                     />
                   </div>
                 </div>
               </section>
             </form>
           )}
-        </>
+        </div>
       )}
 
       {/* TAB 2: TRANSMISSION DOWNLOADERS */}
-      {activeTab === "downloaders" && <DownloadersSection />}
+      {activeTab === "downloaders" && (
+        <div className="p-5">
+          <DownloadersSection />
+        </div>
+      )}
 
       {/* TAB 3: SCORING PROFILES */}
-      {activeTab === "scoring" && <ScoringProfilesSection />}
+      {activeTab === "scoring" && (
+        <div className="p-5">
+          <ScoringProfilesSection />
+        </div>
+      )}
     </div>
   );
 }

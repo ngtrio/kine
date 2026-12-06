@@ -12,7 +12,6 @@ import {
   CheckCircle2,
   Download,
   FolderGit2,
-  HardDrive,
   RefreshCw,
   Search,
   Wrench,
@@ -103,14 +102,16 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
           const task = info.row.original;
           return (
             <div className="max-w-md space-y-1">
-              <div className="break-all text-xs font-medium text-slate-100">{task.title}</div>
-              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-500">
+              <div className="font-tech break-all text-xs text-kine-ink">{task.title}</div>
+              <div className="flex flex-wrap items-center gap-2 font-tech text-[10px] text-kine-muted">
                 <span title={task.info_hash}>{task.info_hash.slice(0, 12)}</span>
-                {task.tmdb_id && <span className="text-indigo-400">TMDB #{task.tmdb_id}</span>}
-                {task.media_type && <span>{task.media_type === "tv" ? "剧集" : "电影"}</span>}
+                {task.tmdb_id && <span className="text-kine-accent">TMDB #{task.tmdb_id}</span>}
+                {task.media_type && (
+                  <span>{task.media_type === "tv" ? "TV" : "FILM"}</span>
+                )}
               </div>
               {task.error_msg && (
-                <div className="text-[11px] text-rose-300">{task.error_msg}</div>
+                <div className="text-[11px] text-kine-crimson-text">{task.error_msg}</div>
               )}
             </div>
           );
@@ -125,13 +126,13 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
               <Badge
                 className={
                   task.source === "manual_takeover"
-                    ? "bg-amber-500/15 text-amber-300 ring-amber-500/30"
-                    : "bg-indigo-500/15 text-indigo-300 ring-indigo-500/30"
+                    ? "bg-kine-accent/15 text-kine-accent-text ring-kine-accent/35"
+                    : "bg-kine-surface-2 text-kine-body ring-kine-line/15"
                 }
               >
                 {task.source === "manual_takeover" ? "手动接管" : "应用推送"}
               </Badge>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-kine-muted">
                 {downloaderMap.get(task.downloader_id) ?? `实例 #${task.downloader_id}`}
               </div>
             </div>
@@ -148,7 +149,7 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
       downloadColumnHelper.accessor("total_size_bytes", {
         header: "体积",
         cell: (info) => (
-          <span className="whitespace-nowrap font-mono text-xs text-slate-300">
+          <span className="whitespace-nowrap font-tech text-xs text-kine-body">
             {formatBytes(info.getValue())}
           </span>
         ),
@@ -157,7 +158,7 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
         header: "下载目录",
         cell: (info) => (
           <span
-            className="block max-w-[220px] truncate font-mono text-[11px] text-slate-400"
+            className="block max-w-[220px] truncate font-tech text-[11px] text-kine-muted"
             title={info.getValue()}
           >
             {info.getValue()}
@@ -169,11 +170,11 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
         cell: (info) => {
           const task = info.row.original;
           return (
-            <div className="whitespace-nowrap font-mono text-[11px] text-slate-400">
-              <div>创: {formatDateTime(task.created_at).slice(5, 16)}</div>
+            <div className="whitespace-nowrap font-tech text-[11px] text-kine-muted">
+              <div>创 {formatDateTime(task.created_at).slice(5, 16)}</div>
               {task.completed_at && (
-                <div className="text-emerald-400">
-                  完: {formatDateTime(task.completed_at).slice(5, 16)}
+                <div className="text-kine-sage">
+                  完 {formatDateTime(task.completed_at).slice(5, 16)}
                 </div>
               )}
             </div>
@@ -213,37 +214,39 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
             <div className="min-w-[110px] space-y-1 text-xs">
               <div className="flex items-center gap-1.5">
                 {t.media_type && (
-                  <Badge className="bg-slate-800 text-slate-300 ring-slate-700">
-                    {t.media_type === "tv" ? "剧集" : "电影"}
+                  <Badge className="bg-kine-surface-2 text-kine-body ring-kine-line/15 font-tech">
+                    {t.media_type === "tv" ? "TV" : "FILM"}
                   </Badge>
                 )}
                 {t.season != null && (
-                  <span className="font-mono text-[11px] text-indigo-300">
+                  <span className="font-tech text-[11px] text-kine-accent">
                     {formatEpisodeCode(t.season, t.episode)}
                   </span>
                 )}
               </div>
               {t.tmdb_id && (
-                <div className="font-mono text-[11px] text-slate-400">TMDB #{t.tmdb_id}</div>
+                <div className="font-tech text-[10px] text-kine-muted">TMDB #{t.tmdb_id}</div>
               )}
             </div>
           );
         },
       }),
       transferColumnHelper.accessor("source_path", {
-        header: "硬链接路径映射（源路径 → 目标媒体库）",
+        header: "硬链接路径映射（IN 源路径 → OUT 媒体库）",
         cell: (info) => {
           const t = info.row.original;
           return (
-            <div className="max-w-2xl space-y-1 font-mono text-[11px]">
-              <div className="break-all text-slate-400">{t.source_path}</div>
+            <div className="max-w-2xl space-y-1 font-tech text-[11px]">
+              <div className="break-all text-kine-muted">{t.source_path}</div>
               {t.target_path && (
-                <div className="flex items-start gap-1.5 text-emerald-300">
-                  <ArrowRight className="mt-0.5 h-3 w-3 shrink-0 text-emerald-500" />
+                <div className="flex items-start gap-1.5 text-kine-sage-text">
+                  <ArrowRight className="mt-0.5 h-3 w-3 shrink-0 text-kine-sage" />
                   <span className="break-all">{t.target_path}</span>
                 </div>
               )}
-              {t.error_msg && <div className="font-sans text-rose-300">{t.error_msg}</div>}
+              {t.error_msg && (
+                <div className="font-sans text-xs text-kine-crimson-text">{t.error_msg}</div>
+              )}
             </div>
           );
         },
@@ -251,7 +254,7 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
       transferColumnHelper.accessor("created_at", {
         header: "时间",
         cell: (info) => (
-          <span className="whitespace-nowrap font-mono text-[11px] text-slate-400">
+          <span className="whitespace-nowrap font-tech text-[11px] text-kine-muted">
             {formatDateTime(info.getValue()).slice(5, 16)}
           </span>
         ),
@@ -280,13 +283,16 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="divide-y divide-kine-line/10">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-kine-surface px-5 py-4">
         <div>
-          <h2 className="text-xl font-semibold text-white">Transmission 下载与硬链接整理</h2>
-          <p className="text-xs text-slate-400">
-            每 10 秒轮询任务状态 · 自动接管标记为 kine 或监控目录下的种子 · 同盘硬链接 + 字幕跟随 + Emby 局部刷新
-          </p>
+          <div className="font-tech text-[10px] uppercase tracking-[0.22em] text-kine-accent">
+            04 // TRANSMISSION &amp; HARDLINK PATCHBAY
+          </div>
+          <h2 className="mt-0.5 font-editorial text-xl text-kine-ink">
+            Transmission 下载与硬链接整理
+          </h2>
         </div>
 
         <button
@@ -296,83 +302,88 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
             refetchTransfers();
             refetchPending();
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 transition hover:border-indigo-500 hover:text-indigo-300"
+          className="kine-btn-ghost py-2"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${downloadsFetching ? "animate-spin" : ""}`} />
           刷新队列
         </button>
       </div>
 
-      {/* Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
-        <button
-          type="button"
-          onClick={() => setActiveTab("downloads")}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
-            activeTab === "downloads"
-              ? "bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-500/35"
-              : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-200"
-          }`}
-        >
-          <Download className="h-3.5 w-3.5" />
-          下载任务
-          <span className="rounded-full bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px]">
-            {downloads.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("transfers")}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
-            activeTab === "transfers"
-              ? "bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-500/35"
-              : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-200"
-          }`}
-        >
-          <FolderGit2 className="h-3.5 w-3.5" />
-          硬链接入库历史
-          <span className="rounded-full bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px]">
-            {transfers.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("pending")}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
-            activeTab === "pending"
-              ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/35"
-              : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-200"
-          }`}
-        >
-          <Wrench className="h-3.5 w-3.5" />
-          待人工识别队列
-          <span
-            className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
-              pendingTransfers.length > 0
-                ? "bg-amber-500/20 text-amber-200"
-                : "bg-slate-950/70 text-slate-400"
+      {/* Flush Hairline Tab Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-kine-dock px-5 py-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab("downloads")}
+            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition ${
+              activeTab === "downloads"
+                ? "bg-kine-accent/14 text-kine-accent-text ring-1 ring-kine-accent/35"
+                : "text-kine-muted hover:bg-kine-surface-active hover:text-kine-body"
             }`}
           >
-            {pendingTransfers.length}
-          </span>
-        </button>
+            <Download className="h-3.5 w-3.5" />
+            下载任务
+            <span className="rounded-[2px] bg-kine-bg px-1.5 py-0.5 font-tech text-[10px]">
+              {downloads.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("transfers")}
+            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition ${
+              activeTab === "transfers"
+                ? "bg-kine-accent/14 text-kine-accent-text ring-1 ring-kine-accent/35"
+                : "text-kine-muted hover:bg-kine-surface-active hover:text-kine-body"
+            }`}
+          >
+            <FolderGit2 className="h-3.5 w-3.5" />
+            硬链接入库历史
+            <span className="rounded-[2px] bg-kine-bg px-1.5 py-0.5 font-tech text-[10px]">
+              {transfers.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("pending")}
+            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition ${
+              activeTab === "pending"
+                ? "bg-kine-accent/18 text-kine-accent-text ring-1 ring-kine-accent/45"
+                : "text-kine-muted hover:bg-kine-surface-active hover:text-kine-body"
+            }`}
+          >
+            <Wrench className="h-3.5 w-3.5" />
+            待人工识别队列
+            <span
+              className={`rounded-[2px] px-1.5 py-0.5 font-tech text-[10px] ${
+                pendingTransfers.length > 0
+                  ? "bg-kine-accent/22 text-kine-accent-text"
+                  : "bg-kine-bg text-kine-muted"
+              }`}
+            >
+              {pendingTransfers.length}
+            </span>
+          </button>
+        </div>
+
+        <span className="inline-flex items-center gap-1.5 font-tech text-[10px] text-kine-muted">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-kine-sage" />
+          LIVE POLL 10S
+        </span>
       </div>
 
       {banner && (
         <div
-          className={`flex items-center justify-between rounded-lg border px-4 py-2.5 text-xs ${
-            banner.ok
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-              : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+          className={`flex items-center justify-between px-5 py-2.5 text-xs ${
+            banner.ok ? "bg-kine-banner-ok text-kine-sage-text" : "bg-kine-banner-err text-kine-crimson-text"
           }`}
         >
           <span>{banner.text}</span>
           <button
             type="button"
             onClick={() => setBanner(null)}
-            className="text-slate-400 hover:text-white"
+            className="font-tech text-[10px] text-kine-secondary hover:text-kine-ink"
           >
             关闭
           </button>
@@ -381,46 +392,37 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
 
       {/* TAB 1: DOWNLOAD TASKS */}
       {activeTab === "downloads" && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70">
-          <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-            <div className="flex items-center gap-2">
-              <HardDrive className="h-4 w-4 text-indigo-400" />
-              <h3 className="text-sm font-medium text-white">Transmission 任务追踪</h3>
-            </div>
-            <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-              实时轮询（10s）
-            </span>
-          </div>
-
+        <div>
           {downloadsLoading ? (
-            <div className="p-8 text-center text-sm text-slate-400">正在加载下载任务...</div>
+            <div className="p-10 text-center font-tech text-xs text-kine-muted">
+              LOADING TRANSMISSION QUEUE...
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-800 bg-slate-950/40 text-xs text-slate-400">
+                <thead className="border-b border-kine-line/10 bg-kine-dock font-tech text-[10px] uppercase tracking-wider text-kine-muted">
                   {downloadTable.getHeaderGroups().map((hg) => (
                     <tr key={hg.id}>
                       {hg.headers.map((header) => (
-                        <th key={header.id} className="px-4 py-3 font-medium">
+                        <th key={header.id} className="px-4 py-2.5 font-medium">
                           {flexRender(header.column.columnDef.header, header.getContext())}
                         </th>
                       ))}
                     </tr>
                   ))}
                 </thead>
-                <tbody className="divide-y divide-slate-800/70">
+                <tbody className="divide-y divide-kine-line/8">
                   {downloadTable.getRowModel().rows.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-5 py-10 text-center text-xs text-slate-500">
+                      <td colSpan={6} className="px-5 py-12 text-center text-xs text-kine-muted">
                         暂无下载任务，可在「发现与选种」页一键推送至 Transmission
                       </td>
                     </tr>
                   ) : (
                     downloadTable.getRowModel().rows.map((row) => (
-                      <tr key={row.id} className="hover:bg-slate-800/30">
+                      <tr key={row.id} className="hover:bg-kine-surface-2">
                         {row.getVisibleCells().map((cell) => (
-                          <td key={cell.id} className="px-4 py-3 align-top">
+                          <td key={cell.id} className="px-4 py-3.5 align-top">
                             {flexRender(cell.column.columnDef.cell, cell.getContext())}
                           </td>
                         ))}
@@ -436,10 +438,12 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
 
       {/* TAB 2: HARDLINK TRANSFER HISTORY */}
       {activeTab === "transfers" && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
-            <h3 className="text-sm font-medium text-white">硬链接入库记录</h3>
-            <div className="flex items-center gap-1.5 text-xs">
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-kine-line/10 bg-kine-surface px-5 py-3">
+            <span className="font-tech text-[10px] uppercase tracking-[0.2em] text-kine-secondary">
+              同盘硬链接入库记录（PATCHBAY）
+            </span>
+            <div className="flex items-center gap-1 text-xs">
               {(
                 [
                   { id: "all", label: "全部" },
@@ -452,10 +456,10 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
                   key={st.id}
                   type="button"
                   onClick={() => setTransferStatusFilter(st.id)}
-                  className={`rounded-md px-2.5 py-1 transition ${
+                  className={`rounded px-2.5 py-1 transition ${
                     transferStatusFilter === st.id
-                      ? "bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-500/30"
-                      : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                      ? "bg-kine-accent/14 text-kine-accent-text ring-1 ring-kine-accent/35"
+                      : "text-kine-muted hover:bg-kine-surface-active hover:text-kine-body"
                   }`}
                 >
                   {st.label}
@@ -465,33 +469,35 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
           </div>
 
           {transfersLoading ? (
-            <div className="p-8 text-center text-sm text-slate-400">正在加载整理历史...</div>
+            <div className="p-10 text-center font-tech text-xs text-kine-muted">
+              LOADING TRANSFER HISTORY...
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-800 bg-slate-950/40 text-xs text-slate-400">
+                <thead className="border-b border-kine-line/10 bg-kine-dock font-tech text-[10px] uppercase tracking-wider text-kine-muted">
                   {transferTable.getHeaderGroups().map((hg) => (
                     <tr key={hg.id}>
                       {hg.headers.map((header) => (
-                        <th key={header.id} className="px-4 py-3 font-medium">
+                        <th key={header.id} className="px-4 py-2.5 font-medium">
                           {flexRender(header.column.columnDef.header, header.getContext())}
                         </th>
                       ))}
                     </tr>
                   ))}
                 </thead>
-                <tbody className="divide-y divide-slate-800/70">
+                <tbody className="divide-y divide-kine-line/8">
                   {transferTable.getRowModel().rows.length === 0 ? (
                     <tr>
-                      <td colSpan={4} className="px-5 py-10 text-center text-xs text-slate-500">
+                      <td colSpan={4} className="px-5 py-12 text-center text-xs text-kine-muted">
                         暂无硬链接整理历史
                       </td>
                     </tr>
                   ) : (
                     transferTable.getRowModel().rows.map((row) => (
-                      <tr key={row.id} className="hover:bg-slate-800/30">
+                      <tr key={row.id} className="hover:bg-kine-surface-2">
                         {row.getVisibleCells().map((cell) => (
-                          <td key={cell.id} className="px-4 py-3 align-top">
+                          <td key={cell.id} className="px-4 py-3.5 align-top">
                             {flexRender(cell.column.columnDef.cell, cell.getContext())}
                           </td>
                         ))}
@@ -507,26 +513,30 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
 
       {/* TAB 3: MANUAL PENDING RESOLUTION QUEUE */}
       {activeTab === "pending" && (
-        <div className="space-y-4">
+        <div className="p-5">
           {pendingLoading ? (
-            <div className="text-sm text-slate-400">正在加载待人工识别队列...</div>
+            <div className="py-10 text-center font-tech text-xs text-kine-muted">
+              LOADING PENDING QUEUE...
+            </div>
           ) : pendingTransfers.length === 0 ? (
-            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-12 text-center">
-              <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-400/80" />
-              <p className="mt-3 text-sm font-medium text-slate-200">待人工识别队列已清空</p>
-              <p className="mt-1 text-xs text-slate-500">
+            <div className="border border-kine-line/10 bg-kine-surface px-6 py-16 text-center">
+              <CheckCircle2 className="mx-auto h-8 w-8 text-kine-sage/80" />
+              <p className="mt-3 font-editorial text-lg text-kine-ink">待人工识别队列已清空</p>
+              <p className="mt-1.5 text-xs text-kine-muted">
                 所有高置信度下载文件均已自动硬链接入库，低置信度或未匹配到 TMDB 的文件会出现在这里
               </p>
             </div>
           ) : (
-            pendingTransfers.map((item) => (
-              <PendingResolveCard
-                key={item.id}
-                item={item}
-                onResolved={handleResolved}
-                onError={(msg) => setBanner({ ok: false, text: msg })}
-              />
-            ))
+            <div className="space-y-4">
+              {pendingTransfers.map((item) => (
+                <PendingResolveCard
+                  key={item.id}
+                  item={item}
+                  onResolved={handleResolved}
+                  onError={(msg) => setBanner({ ok: false, text: msg })}
+                />
+              ))}
+            </div>
           )}
         </div>
       )}
@@ -586,36 +596,36 @@ function PendingResolveCard({ item, onResolved, onError }: PendingResolveCardPro
   };
 
   return (
-    <div className="space-y-3 rounded-xl border border-amber-500/25 bg-slate-900/80 p-4">
+    <div className="space-y-3.5 rounded border border-kine-accent/35 bg-kine-banner-warn p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex items-center gap-2">
-            <Badge className="bg-amber-500/15 text-amber-300 ring-amber-500/35">
-              <AlertCircle className="h-3 w-3" /> 待人工识别 #{item.id}
+            <Badge className="bg-kine-accent/18 text-kine-accent-text ring-kine-accent/40 font-tech">
+              <AlertCircle className="h-3 w-3" /> PENDING #{item.id}
             </Badge>
-            <span className="font-mono text-[11px] text-slate-500">
+            <span className="font-tech text-[10px] text-kine-muted">
               {formatDateTime(item.created_at)}
             </span>
           </div>
-          <div className="break-all rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 font-mono text-xs text-slate-200">
+          <div className="rounded border border-kine-line/10 bg-kine-bg px-3 py-2 font-tech break-all text-xs text-kine-ink">
             {item.source_path}
           </div>
-          {item.error_msg && <div className="text-xs text-amber-300/90">原因：{item.error_msg}</div>}
+          {item.error_msg && <div className="text-xs text-kine-accent">原因：{item.error_msg}</div>}
         </div>
 
         <button
           type="button"
           onClick={() => setShowTmdbLookup((v) => !v)}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300 hover:border-indigo-500 hover:text-indigo-300"
+          className="kine-btn-ghost py-1.5"
         >
-          <Search className="h-3.5 w-3.5" />
+          <Search className="h-3.5 w-3.5 text-kine-accent" />
           辅助查 TMDB ID
         </button>
       </div>
 
       {/* Inline TMDB lookup helper */}
       {showTmdbLookup && (
-        <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+        <div className="space-y-2.5 rounded border border-kine-line/12 bg-kine-bg p-3">
           <div className="flex gap-2">
             <input
               type="text"
@@ -628,13 +638,13 @@ function PendingResolveCard({ item, onResolved, onError }: PendingResolveCardPro
                 }
               }}
               placeholder="输入片名检索 TMDB ID..."
-              className="flex-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              className="kine-input py-1.5 text-xs"
             />
             <button
               type="button"
               disabled={lookupBusy}
               onClick={runTmdbLookup}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              className="kine-btn-primary shrink-0 px-3 py-1.5"
             >
               {lookupBusy ? "检索中..." : "查找"}
             </button>
@@ -650,12 +660,12 @@ function PendingResolveCard({ item, onResolved, onError }: PendingResolveCardPro
                     setMediaType(r.media_type === "tv" ? "tv" : "movie");
                     setShowTmdbLookup(false);
                   }}
-                  className="flex items-center justify-between rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-left text-xs hover:border-indigo-500"
+                  className="flex items-center justify-between rounded border border-kine-line/10 bg-kine-surface-2 px-2.5 py-1.5 text-left text-xs transition hover:border-kine-accent"
                 >
-                  <span className="truncate text-slate-200">
+                  <span className="truncate text-kine-body">
                     {r.title} {r.year ? `(${r.year})` : ""}
                   </span>
-                  <span className="ml-2 shrink-0 font-mono text-[11px] text-indigo-300">
+                  <span className="ml-2 shrink-0 font-tech text-[11px] text-kine-accent">
                     #{r.tmdb_id}
                   </span>
                 </button>
@@ -674,11 +684,13 @@ function PendingResolveCard({ item, onResolved, onError }: PendingResolveCardPro
         }}
       >
         <div className="sm:col-span-3">
-          <label className="mb-1 block text-[11px] text-slate-400">媒体类型</label>
+          <label className="mb-1 block font-tech text-[10px] uppercase tracking-wider text-kine-muted">
+            媒体类型
+          </label>
           <select
             value={mediaType}
             onChange={(e) => setMediaType(e.target.value as MediaType)}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+            className="kine-select w-full py-2"
           >
             <option value="movie">电影 (movie)</option>
             <option value="tv">剧集 (tv)</option>
@@ -686,7 +698,9 @@ function PendingResolveCard({ item, onResolved, onError }: PendingResolveCardPro
         </div>
 
         <div className="sm:col-span-3">
-          <label className="mb-1 block text-[11px] text-slate-400">TMDB ID（必填）</label>
+          <label className="mb-1 block font-tech text-[10px] uppercase tracking-wider text-kine-muted">
+            TMDB ID（必填）
+          </label>
           <input
             type="number"
             min={1}
@@ -694,12 +708,14 @@ function PendingResolveCard({ item, onResolved, onError }: PendingResolveCardPro
             placeholder="例如 693134"
             value={tmdbId}
             onChange={(e) => setTmdbId(e.target.value)}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+            className="kine-input font-tech text-xs"
           />
         </div>
 
         <div className="sm:col-span-2">
-          <label className="mb-1 block text-[11px] text-slate-400">季数（剧集）</label>
+          <label className="mb-1 block font-tech text-[10px] uppercase tracking-wider text-kine-muted">
+            季数（剧集）
+          </label>
           <input
             type="number"
             min={0}
@@ -707,12 +723,14 @@ function PendingResolveCard({ item, onResolved, onError }: PendingResolveCardPro
             placeholder="1"
             value={season}
             onChange={(e) => setSeason(e.target.value)}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none disabled:opacity-40"
+            className="kine-input font-tech text-xs"
           />
         </div>
 
         <div className="sm:col-span-2">
-          <label className="mb-1 block text-[11px] text-slate-400">集数（剧集）</label>
+          <label className="mb-1 block font-tech text-[10px] uppercase tracking-wider text-kine-muted">
+            集数（剧集）
+          </label>
           <input
             type="number"
             min={0}
@@ -720,7 +738,7 @@ function PendingResolveCard({ item, onResolved, onError }: PendingResolveCardPro
             placeholder="1"
             value={episode}
             onChange={(e) => setEpisode(e.target.value)}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none disabled:opacity-40"
+            className="kine-input font-tech text-xs"
           />
         </div>
 
@@ -728,7 +746,7 @@ function PendingResolveCard({ item, onResolved, onError }: PendingResolveCardPro
           <button
             type="submit"
             disabled={resolveMutation.isPending}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-50"
+            className="kine-btn-primary w-full py-2"
           >
             <Wrench className="h-3.5 w-3.5" />
             {resolveMutation.isPending ? "整理中..." : "重新整理"}
