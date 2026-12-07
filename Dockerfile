@@ -13,7 +13,7 @@ RUN pnpm build
 # Stage 2: Build pure-Rust single binary (rustls + bundled SQLite, matching bookworm glibc)
 FROM rust:1-bookworm AS rust-builder
 WORKDIR /app
-COPY Cargo.toml Cargo.lock* ./
+COPY Cargo.toml Cargo.lock* build.rs ./
 COPY migrations/ ./migrations/
 COPY src/ ./src/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

@@ -40,6 +40,37 @@ impl Database {
         }
 
         let db_url = format!("sqlite://{}", db_path.display());
+
+        // Run schema migrations on a dedicated connection with `foreign_keys = OFF` so SQLite
+        // table-rebuild migrations (e.g. relaxing CHECK constraints) run atomically inside SQLx's
+        // transaction without triggering `ON DELETE CASCADE` on child tables.
+        let mig_opts = SqliteConnectOptions::from_str(&db_url)
+            .with_context(|| format!("invalid sqlite url: {db_url}"))?
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .foreign_keys(false)
+            .busy_timeout(Duration::from_secs(5));
+        let mig_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(mig_opts)
+            .await
+            .context("failed to connect to SQLite database for migrations")?;
+        sqlx::migrate!("./migrations")
+            .run(&mig_pool)
+            .await
+            .context("failed to run SQLite migrations")?;
+        let fk_violations = sqlx::query("PRAGMA foreign_key_check")
+            .fetch_all(&mig_pool)
+            .await
+            .context("failed to run SQLite foreign_key_check")?;
+        if !fk_violations.is_empty() {
+            anyhow::bail!(
+                "SQLite foreign_key_check failed after migrations ({} violation(s))",
+                fk_violations.len()
+            );
+        }
+        mig_pool.close().await;
+
         let opts = SqliteConnectOptions::from_str(&db_url)
             .with_context(|| format!("invalid sqlite url: {db_url}"))?
             .create_if_missing(true)
@@ -52,11 +83,6 @@ impl Database {
             .connect_with(opts)
             .await
             .context("failed to connect to SQLite database")?;
-
-        sqlx::migrate!("./migrations")
-            .run(&pool)
-            .await
-            .context("failed to run SQLite migrations")?;
 
         Ok(Self { pool })
     }

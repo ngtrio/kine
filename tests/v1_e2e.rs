@@ -2882,3 +2882,136 @@ async fn scheduled_jobs_list_configure_and_manual_run() {
     );
     assert!(run_json["next_run_at"].as_str().is_some());
 }
+
+#[tokio::test]
+async fn piggo_site_creation_and_sites_engine_migration_preserve_child_rows() {
+    use sqlx::Row;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    use std::str::FromStr;
+
+    let tmp = TempDir::new().unwrap();
+    let cfg = test_config(&tmp);
+    let db_path = cfg.db_path();
+    std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+
+    // 1. Seed a legacy DB using only migrations 1 & 2, populated with a site + child rows.
+    {
+        let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))
+            .unwrap()
+            .create_if_missing(true)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.unwrap();
+
+        sqlx::query(
+            "CREATE TABLE _sqlx_migrations (
+                version BIGINT PRIMARY KEY,
+                description TEXT NOT NULL,
+                installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                success BOOLEAN NOT NULL,
+                checksum BLOB NOT NULL,
+                execution_time BIGINT NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let m1 = include_str!("../migrations/20261205000001_initial_schema.sql");
+        let m2 = include_str!("../migrations/20261207000001_drop_downloader_watch_dir_prefix.sql");
+        let m3 = include_str!("../migrations/20261207000002_scheduled_jobs.sql");
+        sqlx::raw_sql(m1).execute(&pool).await.unwrap();
+        sqlx::raw_sql(m2).execute(&pool).await.unwrap();
+        sqlx::raw_sql(m3).execute(&pool).await.unwrap();
+
+        // Compute SHA-384 checksums matching sqlx::migrate! so migrations 1..3 are recorded as applied.
+        use sha2::{Digest, Sha384};
+        for (ver, desc, sql) in [
+            (20261205000001_i64, "initial schema", m1),
+            (20261207000001_i64, "drop downloader watch dir prefix", m2),
+            (20261207000002_i64, "scheduled jobs", m3),
+        ] {
+            let checksum = Sha384::digest(sql.as_bytes()).to_vec();
+            sqlx::query(
+                "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (?1, ?2, 1, ?3, 1)",
+            )
+            .bind(ver)
+            .bind(desc)
+            .bind(checksum)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        sqlx::query(
+            "INSERT INTO sites (id, code, name, engine, template_id, domain) VALUES (1, 'hdsky', 'HDSky', 'nexusphp', 'hdsky', 'https://hdsky.me')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO site_stats_history (site_id, uploaded_bytes, downloaded_bytes, ratio, bonus) VALUES (1, 1000, 100, 10.0, 500.0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO rss_torrents (site_id, site_torrent_id, title, download_url) VALUES (1, '123', 'Test.Movie.2024', 'https://hdsky.me/download.php?id=123')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Confirm legacy CHECK constraint rejects `piggo` before migration
+        let legacy_err = sqlx::query(
+            "INSERT INTO sites (code, name, engine, template_id, domain) VALUES ('piggo', 'PigGo', 'piggo', 'piggo', 'https://api.piggo.me')",
+        )
+        .execute(&pool)
+        .await;
+        assert!(legacy_err.is_err());
+        pool.close().await;
+    }
+
+    // 2. Boot AppState -> applies migration 20261207000003 automatically
+    let state = AppState::initialize(cfg).await.unwrap();
+
+    // Verify child rows were NOT cascade-deleted during table rebuild!
+    let stats_count: i64 = sqlx::query("SELECT COUNT(1) AS c FROM site_stats_history WHERE site_id = 1")
+        .fetch_one(state.db.pool())
+        .await
+        .unwrap()
+        .get("c");
+    let rss_count: i64 = sqlx::query("SELECT COUNT(1) AS c FROM rss_torrents WHERE site_id = 1")
+        .fetch_one(state.db.pool())
+        .await
+        .unwrap()
+        .get("c");
+    assert_eq!(stats_count, 1);
+    assert_eq!(rss_count, 1);
+
+    // 3. Create PigGo site via HTTP API (engine auto-derived from template_id = "piggo")
+    let app = build_router(state);
+    let cookie = setup_admin_cookie(&app).await;
+    let create_res = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/sites",
+        Some(&cookie),
+        Some(json!({
+            "code": "piggo",
+            "name": "PigGo (猪猪)",
+            "template_id": "piggo",
+            "domain": "https://api.piggo.me",
+            "api_key": "0123456789abcdef0123456789abcdef",
+            "rate_limit_ms": 2500,
+            "priority": 0,
+            "allow_hr": false
+        })),
+    )
+    .await;
+    assert_eq!(create_res.status(), StatusCode::CREATED);
+    let created = read_json(create_res).await;
+    assert_eq!(created["code"], "piggo");
+    assert_eq!(created["engine"], "piggo");
+    assert_eq!(created["template_id"], "piggo");
+    assert_eq!(created["has_api_key"], true);
+}
