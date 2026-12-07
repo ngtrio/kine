@@ -183,6 +183,9 @@ async fn v1_security_auth_gate_encryption_and_no_secret_leaks() {
         (Method::GET, "/api/v1/transfers", None),
         (Method::GET, "/api/v1/transfers/pending", None),
         (Method::POST, "/api/v1/transfers/1/resolve", Some(json!({}))),
+        (Method::GET, "/api/v1/jobs", None),
+        (Method::PATCH, "/api/v1/jobs/rss_sync", Some(json!({ "enabled": false }))),
+        (Method::POST, "/api/v1/jobs/rss_sync/run", None),
         (Method::GET, "/api/v1/subscriptions", None),
         (Method::POST, "/api/v1/subscriptions", Some(json!({}))),
         (Method::PATCH, "/api/v1/subscriptions/1", Some(json!({}))),
@@ -2799,4 +2802,83 @@ async fn admin_change_password_verifies_current_and_revokes_other_sessions() {
     )
     .await;
     assert_eq!(new_login.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn scheduled_jobs_list_configure_and_manual_run() {
+    let tmp = TempDir::new().unwrap();
+    let state = AppState::initialize(test_config(&tmp)).await.unwrap();
+    let app = build_router(state);
+    let cookie = setup_admin_cookie(&app).await;
+
+    // 1. List all 6 scheduled jobs with default metadata & intervals
+    let list_res = req_raw(&app, Method::GET, "/api/v1/jobs", Some(&cookie), None).await;
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let jobs = read_json(list_res).await;
+    let arr = jobs.as_array().unwrap();
+    assert_eq!(arr.len(), 6);
+    let rss_job = arr.iter().find(|j| j["job_key"] == "rss_sync").unwrap();
+    assert_eq!(rss_job["enabled"], true);
+    assert_eq!(rss_job["interval_secs"], 900);
+    assert_eq!(rss_job["min_interval_secs"], 300);
+
+    // 2. Reject out-of-range interval (< min_interval_secs) and unknown job key
+    let too_fast = req_raw(
+        &app,
+        Method::PATCH,
+        "/api/v1/jobs/rss_sync",
+        Some(&cookie),
+        Some(json!({ "interval_secs": 10 })),
+    )
+    .await;
+    assert_eq!(too_fast.status(), StatusCode::BAD_REQUEST);
+
+    let unknown = req_raw(
+        &app,
+        Method::PATCH,
+        "/api/v1/jobs/nonexistent_job",
+        Some(&cookie),
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+
+    // 3. Valid PATCH updates interval_secs and enabled, persisted across subsequent GET
+    let patched = req_raw(
+        &app,
+        Method::PATCH,
+        "/api/v1/jobs/rss_sync",
+        Some(&cookie),
+        Some(json!({ "enabled": false, "interval_secs": 1800 })),
+    )
+    .await;
+    assert_eq!(patched.status(), StatusCode::OK);
+    let patched_json = read_json(patched).await;
+    assert_eq!(patched_json["enabled"], false);
+    assert_eq!(patched_json["interval_secs"], 1800);
+    assert!(patched_json["next_run_at"].is_null());
+
+    // 4. Manual trigger (`POST /api/v1/jobs/housekeeping/run`) executes & records telemetry
+    let run_res = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/jobs/housekeeping/run",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(run_res.status(), StatusCode::OK);
+    let run_json = read_json(run_res).await;
+    assert_eq!(run_json["job_key"], "housekeeping");
+    assert_eq!(run_json["running"], false);
+    assert_eq!(run_json["last_status"], "ok");
+    assert!(run_json["last_finished_at"].as_str().is_some());
+    assert!(run_json["last_duration_ms"].as_i64().is_some());
+    assert!(
+        run_json["last_summary"]
+            .as_str()
+            .unwrap()
+            .contains("清理过期会话")
+    );
+    assert!(run_json["next_run_at"].as_str().is_some());
 }

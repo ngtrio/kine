@@ -161,6 +161,30 @@ export interface SiteTemplateSummary {
   source: "builtin" | "custom" | string;
 }
 
+export interface ScheduledJobView {
+  job_key: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  interval_secs: number;
+  default_interval_secs: number;
+  min_interval_secs: number;
+  max_interval_secs: number;
+  running: boolean;
+  last_status: "idle" | "ok" | "error" | string;
+  last_started_at: string | null;
+  last_finished_at: string | null;
+  last_duration_ms: number | null;
+  last_summary: string | null;
+  last_error: string | null;
+  next_run_at: string | null;
+}
+
+export interface UpdateScheduledJobInput {
+  enabled?: boolean;
+  interval_secs?: number;
+}
+
 export interface ReloadTemplatesResult {
   loaded: number;
 }
@@ -763,6 +787,18 @@ export const api = {
     }),
   syncSubscription: (id: number) =>
     request<SubscriptionSyncResult>(`/api/v1/subscriptions/${id}/sync`, {
+      method: "POST",
+    }),
+
+  // Scheduled Jobs
+  listScheduledJobs: () => request<ScheduledJobView[]>("/api/v1/jobs"),
+  updateScheduledJob: (key: string, patch: UpdateScheduledJobInput) =>
+    request<ScheduledJobView>(`/api/v1/jobs/${encodeURIComponent(key)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  runScheduledJob: (key: string) =>
+    request<ScheduledJobView>(`/api/v1/jobs/${encodeURIComponent(key)}/run`, {
       method: "POST",
     }),
 };

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
+  Clock,
   HardDrive,
   KeyRound,
   Lock,
@@ -11,9 +12,10 @@ import {
 } from "lucide-react";
 import { api, ApiError, type UpdateSettingsPatch } from "../api/client";
 import { DownloadersSection } from "../components/settings/DownloadersSection";
+import { ScheduledJobsSection } from "../components/settings/ScheduledJobsSection";
 import { ScoringProfilesSection } from "../components/settings/ScoringProfilesSection";
 
-export type SettingsTab = "general" | "downloaders" | "scoring";
+export type SettingsTab = "general" | "downloaders" | "scoring" | "jobs";
 
 interface SettingsPageProps {
   initialTab?: SettingsTab;
@@ -188,6 +190,18 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             选种打分档位
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("jobs")}
+            className={`inline-flex items-center gap-1.5 rounded-[3px] px-3 py-1.5 text-xs font-medium transition ${
+              activeTab === "jobs"
+                ? "bg-kine-accent text-kine-on-accent"
+                : "text-kine-muted hover:text-kine-body"
+            }`}
+          >
+            <Clock className="h-3.5 w-3.5" />
+            定时任务
           </button>
         </div>
       </div>
@@ -529,6 +543,13 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
       {activeTab === "scoring" && (
         <div className="p-5">
           <ScoringProfilesSection />
+        </div>
+      )}
+
+      {/* TAB 4: SCHEDULED JOBS */}
+      {activeTab === "jobs" && (
+        <div className="p-5">
+          <ScheduledJobsSection />
         </div>
       )}
     </div>

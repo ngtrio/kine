@@ -24,6 +24,7 @@ use crate::db::Database;
 use crate::http::HttpClients;
 use crate::indexer::rate_limit::SiteRateLimiter;
 use crate::indexer::templates::TemplateStore;
+use crate::scheduler::SchedulerManager;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -34,6 +35,7 @@ pub struct AppState {
     pub rate_limiter: Arc<SiteRateLimiter>,
     pub templates: Arc<TemplateStore>,
     pub transmission_poll_lock: Arc<tokio::sync::Mutex<()>>,
+    pub scheduler: Arc<SchedulerManager>,
 }
 
 impl AppState {
@@ -69,6 +71,7 @@ impl AppState {
             rate_limiter: Arc::new(SiteRateLimiter::new()),
             templates,
             transmission_poll_lock: Arc::new(tokio::sync::Mutex::new(())),
+            scheduler: Arc::new(SchedulerManager::new()),
         };
 
         bootstrap_admin_from_env(&state)

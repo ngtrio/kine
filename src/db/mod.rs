@@ -1,3 +1,4 @@
+pub mod jobs;
 pub mod rss;
 pub mod scoring;
 pub mod sites;

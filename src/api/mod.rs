@@ -2,6 +2,7 @@ pub mod auth;
 pub mod cookiecloud;
 pub mod downloads;
 pub mod events;
+pub mod jobs;
 pub mod scoring;
 pub mod search;
 pub mod settings;
@@ -81,6 +82,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(scoring::scoring_router())
         .merge(downloads::downloads_router())
         .merge(subscriptions::subscriptions_router())
+        .merge(jobs::jobs_router())
         .fallback(api_not_found);
 
     let index_html = state.config.ui_dir.join("index.html");

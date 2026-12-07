@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
@@ -9,120 +8,144 @@ use crate::api::subscriptions::sync_single_subscription;
 use crate::db::transfers::UpsertDownloadTaskInput;
 use crate::domain::Downloader;
 use crate::downloader::{rebase_remote_download_dir, should_takeover};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::indexer::registry::build_indexer;
 use crate::organizer::pipeline::organize_download_task;
+use crate::scheduler::{
+    JOB_COOKIECLOUD_SYNC, JOB_DEFINITIONS, JOB_HOUSEKEEPING, JOB_RSS_SYNC, JOB_SITE_STATS,
+    JOB_SUBSCRIPTION_SYNC, JOB_TRANSMISSION_POLL, JobDefinition,
+};
 
-const RSS_SYNC_INTERVAL_SECS: u64 = 15 * 60;
-const SUBSCRIPTION_SYNC_INTERVAL_SECS: u64 = 30 * 60;
-const TRANSMISSION_POLL_INTERVAL_SECS: u64 = 60;
-const SITE_STATS_CHECK_INTERVAL_SECS: u64 = 60 * 60;
-const SITE_STATS_MIN_GAP_HOURS: i64 = 23;
-const HOUSEKEEPING_INTERVAL_SECS: u64 = 60 * 60;
-const COOKIECLOUD_EXTERNAL_INTERVAL_SECS: u64 = 6 * 60 * 60;
+const SITE_STATS_DEFAULT_MIN_GAP_SECS: i64 = 23 * 3600;
 const RSS_RETENTION_DAYS: i64 = 30;
 
-/// Spawn all Kine V1 Tokio background loops:
-/// 1. Transmission completion & manual-takeover poller (60s)
-/// 2. RSS periodic incremental sync across enabled sites (15m)
-/// 3. Subscription episode matcher & auto-downloader (30m)
-/// 4. Daily site user stats collector & health/HR alert emitter (checked hourly, 23h min gap)
-/// 5. Expired sessions, search_cache, and old RSS retention cleanup (1h)
+/// Spawn all Kine background Tokio loops driven by `AppState::scheduler` live config.
 pub fn spawn_all_loops(state: AppState) {
-    // 1. Transmission completion & manual takeover poller
-    {
-        let st = state.clone();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(TRANSMISSION_POLL_INTERVAL_SECS));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            // Delay first tick briefly so startup finishes smoothly
-            tokio::time::sleep(Duration::from_secs(10)).await;
-            loop {
-                interval.tick().await;
-                if let Err(err) = run_transmission_poll_once(&st).await {
-                    tracing::warn!(error = %err, "Transmission poller iteration failed");
+    for def in JOB_DEFINITIONS {
+        spawn_job_loop(state.clone(), def);
+    }
+}
+
+fn spawn_job_loop(state: AppState, def: &'static JobDefinition) {
+    tokio::spawn(async move {
+        let notify = state.scheduler.notify_for(def.key);
+
+        loop {
+            let cfg = state.scheduler.effective_config(&state.db, def.key).await;
+            if !cfg.enabled {
+                state.scheduler.set_next_run(def.key, None);
+                notify.notified().await;
+                continue;
+            }
+
+            let wait = state.scheduler.compute_wait_duration(
+                def.key,
+                cfg.interval_secs,
+                def.startup_delay_secs,
+            );
+            if !wait.is_zero() {
+                let next_at = Utc::now() + chrono::Duration::from_std(wait).unwrap_or_default();
+                state.scheduler.set_next_run(def.key, Some(next_at));
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = notify.notified() => {
+                        // Config changed or manual run shifted schedule; recompute wait cleanly.
+                        continue;
+                    }
                 }
             }
-        });
-    }
 
-    // 2. RSS periodic sync -> rss_torrents
-    {
-        let st = state.clone();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(RSS_SYNC_INTERVAL_SECS));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            tokio::time::sleep(Duration::from_secs(20)).await;
-            loop {
-                interval.tick().await;
-                if let Err(err) = run_rss_sync_once(&st).await {
-                    tracing::warn!(error = %err, "RSS periodic sync iteration failed");
+            let cfg_now = state.scheduler.effective_config(&state.db, def.key).await;
+            if !cfg_now.enabled {
+                state.scheduler.set_next_run(def.key, None);
+                continue;
+            }
+
+            let _ = state.scheduler.execute_job(&state, def.key, false).await;
+        }
+    });
+}
+
+/// Dispatch one execution of a scheduled job and return a human-readable summary string.
+pub(crate) async fn dispatch_job(
+    state: &AppState,
+    key: &str,
+    manual: bool,
+    interval_secs: u64,
+) -> AppResult<String> {
+    match key {
+        JOB_TRANSMISSION_POLL => {
+            let processed = run_transmission_poll_once(state).await?;
+            Ok(if processed == 0 {
+                "轮询完成，无待处理任务变更".to_string()
+            } else {
+                format!("已处理 {processed} 个下载任务变更（入库/接管/对账）")
+            })
+        }
+        JOB_RSS_SYNC => {
+            let stats = run_rss_sync_detailed(state).await?;
+            if stats.total_sites == 0 {
+                Ok("暂无启用的 PT 站点".to_string())
+            } else if stats.failed_sites == stats.total_sites {
+                Err(AppError::BadRequest(format!(
+                    "全部 {} 个启用站点 RSS 同步失败",
+                    stats.total_sites
+                )))
+            } else if stats.failed_sites > 0 {
+                Ok(format!(
+                    "同步写入 {} 条 RSS（{}/{} 个站点成功，{} 个失败）",
+                    stats.upserted, stats.ok_sites, stats.total_sites, stats.failed_sites
+                ))
+            } else {
+                Ok(format!(
+                    "已从 {} 个站点同步写入 {} 条 RSS 资源",
+                    stats.ok_sites, stats.upserted
+                ))
+            }
+        }
+        JOB_SUBSCRIPTION_SYNC => {
+            let (checked, pushed) = run_subscription_sync_detailed(state).await?;
+            if checked == 0 {
+                Ok("当前无活跃订阅".to_string())
+            } else if pushed == 0 {
+                Ok(format!("已检查 {checked} 个活跃订阅，暂无新匹配资源"))
+            } else {
+                Ok(format!("已检查 {checked} 个活跃订阅，自动推送 {pushed} 个下载"))
+            }
+        }
+        JOB_SITE_STATS => {
+            let min_gap_secs = if manual {
+                0
+            } else {
+                ((interval_secs as i64) * 9 / 10).max(60)
+            };
+            let stats = run_site_stats_detailed(state, min_gap_secs).await?;
+            if stats.total_sites == 0 {
+                Ok("暂无启用的 PT 站点".to_string())
+            } else if stats.collected == 0 && stats.failed > 0 && stats.skipped == 0 {
+                Err(AppError::BadRequest(format!(
+                    "全部 {} 个站点数据采集失败，请检查 Cookie / API Key",
+                    stats.failed
+                )))
+            } else {
+                let mut parts = vec![format!("采集 {} 个站点", stats.collected)];
+                if stats.skipped > 0 {
+                    parts.push(format!("跳过近期已采 {} 个", stats.skipped));
                 }
-            }
-        });
-    }
-
-    // 3. Subscription matcher loop
-    {
-        let st = state.clone();
-        tokio::spawn(async move {
-            let mut interval =
-                tokio::time::interval(Duration::from_secs(SUBSCRIPTION_SYNC_INTERVAL_SECS));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            tokio::time::sleep(Duration::from_secs(45)).await;
-            loop {
-                interval.tick().await;
-                if let Err(err) = run_subscription_sync_once(&st).await {
-                    tracing::warn!(error = %err, "Subscription matcher iteration failed");
+                if stats.failed > 0 {
+                    parts.push(format!("失败 {} 个", stats.failed));
                 }
+                Ok(parts.join("，"))
             }
-        });
-    }
-
-    // 4. Daily site user stats & health collector
-    {
-        let st = state.clone();
-        tokio::spawn(async move {
-            let mut interval =
-                tokio::time::interval(Duration::from_secs(SITE_STATS_CHECK_INTERVAL_SECS));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            loop {
-                interval.tick().await;
-                if let Err(err) = run_daily_site_stats_once(&st).await {
-                    tracing::warn!(error = %err, "Daily site stats collector iteration failed");
-                }
-            }
-        });
-    }
-
-    // 5. Expired sessions & cache cleanup
-    {
-        let st = state.clone();
-        tokio::spawn(async move {
-            let mut interval =
-                tokio::time::interval(Duration::from_secs(HOUSEKEEPING_INTERVAL_SECS));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                interval.tick().await;
-                run_housekeeping_once(&st).await;
-            }
-        });
-    }
-
-    // 6. Periodic external CookieCloud pull (only active when cookiecloud_mode == "external")
-    {
-        let st = state;
-        tokio::spawn(async move {
-            let mut interval =
-                tokio::time::interval(Duration::from_secs(COOKIECLOUD_EXTERNAL_INTERVAL_SECS));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            tokio::time::sleep(Duration::from_secs(90)).await;
-            loop {
-                interval.tick().await;
-                run_external_cookiecloud_sync_if_enabled(&st).await;
-            }
-        });
+        }
+        JOB_HOUSEKEEPING => {
+            let (sessions, cache, rss) = run_housekeeping_detailed(state).await;
+            Ok(format!(
+                "清理过期会话 {sessions} 条、搜索缓存 {cache} 条、超 {RSS_RETENTION_DAYS} 天旧 RSS {rss} 条"
+            ))
+        }
+        JOB_COOKIECLOUD_SYNC => run_external_cookiecloud_sync_detailed(state, manual).await,
+        other => Err(AppError::NotFound(format!("未知定时任务: {other}"))),
     }
 }
 
@@ -368,9 +391,23 @@ pub async fn run_transmission_poll_once(state: &AppState) -> AppResult<usize> {
     Ok(processed)
 }
 
+struct RssSyncReport {
+    total_sites: usize,
+    ok_sites: usize,
+    failed_sites: usize,
+    upserted: usize,
+}
+
 /// Fetch incremental RSS feeds for all enabled sites and persist into `rss_torrents`.
 pub async fn run_rss_sync_once(state: &AppState) -> AppResult<usize> {
+    Ok(run_rss_sync_detailed(state).await?.upserted)
+}
+
+async fn run_rss_sync_detailed(state: &AppState) -> AppResult<RssSyncReport> {
     let sites = state.db.list_enabled_sites(&state.cipher).await?;
+    let total_sites = sites.len();
+    let mut ok_sites = 0usize;
+    let mut failed_sites = 0usize;
     let mut total_upserted = 0usize;
 
     for site in sites {
@@ -384,6 +421,7 @@ pub async fn run_rss_sync_once(state: &AppState) -> AppResult<usize> {
             Ok(idx) => idx,
             Err(err) => {
                 tracing::warn!(site = %site.code, error = %err, "Skipping RSS sync: indexer build failed");
+                failed_sites += 1;
                 continue;
             }
         };
@@ -394,11 +432,13 @@ pub async fn run_rss_sync_once(state: &AppState) -> AppResult<usize> {
                     let count = state.db.upsert_rss_batch(&items).await?;
                     total_upserted += count;
                 }
+                ok_sites += 1;
                 let _ = state.db.update_site_health(site.id, "healthy", None).await;
             }
             Err(err) => {
                 let err_msg = err.to_string();
                 tracing::warn!(site = %site.code, error = %err_msg, "RSS sync failed for site");
+                failed_sites += 1;
                 let _ = state
                     .db
                     .update_site_health(site.id, "error", Some(&err_msg))
@@ -407,12 +447,22 @@ pub async fn run_rss_sync_once(state: &AppState) -> AppResult<usize> {
         }
     }
 
-    Ok(total_upserted)
+    Ok(RssSyncReport {
+        total_sites,
+        ok_sites,
+        failed_sites,
+        upserted: total_upserted,
+    })
 }
 
 /// Run subscription matching across all active subscriptions once.
 pub async fn run_subscription_sync_once(state: &AppState) -> AppResult<usize> {
+    Ok(run_subscription_sync_detailed(state).await?.1)
+}
+
+async fn run_subscription_sync_detailed(state: &AppState) -> AppResult<(usize, usize)> {
     let subs = state.db.list_active_subscriptions().await?;
+    let checked = subs.len();
     let mut total_pushed = 0usize;
 
     for sub in subs {
@@ -431,22 +481,43 @@ pub async fn run_subscription_sync_once(state: &AppState) -> AppResult<usize> {
         }
     }
 
-    Ok(total_pushed)
+    Ok((checked, total_pushed))
+}
+
+struct SiteStatsReport {
+    total_sites: usize,
+    collected: usize,
+    skipped: usize,
+    failed: usize,
 }
 
 /// Collect daily site user stats (upload, download, ratio, bonus, seeding, HR) for sites whose
 /// last snapshot is older than 23 hours, and emit health / HR alerts.
 pub async fn run_daily_site_stats_once(state: &AppState) -> AppResult<usize> {
+    Ok(run_site_stats_detailed(state, SITE_STATS_DEFAULT_MIN_GAP_SECS)
+        .await?
+        .collected)
+}
+
+async fn run_site_stats_detailed(
+    state: &AppState,
+    min_gap_secs: i64,
+) -> AppResult<SiteStatsReport> {
     let sites = state.db.list_enabled_sites(&state.cipher).await?;
+    let total_sites = sites.len();
     let now = Utc::now();
     let mut collected = 0usize;
+    let mut skipped = 0usize;
+    let mut failed = 0usize;
 
     for site in sites {
-        if let Ok(Some(latest)) = state.db.latest_site_stats(site.id).await
+        if min_gap_secs > 0
+            && let Ok(Some(latest)) = state.db.latest_site_stats(site.id).await
             && let Ok(last_ts) = DateTime::parse_from_rfc3339(&latest.recorded_at)
         {
-            let elapsed_hours = (now - last_ts.with_timezone(&Utc)).num_hours();
-            if elapsed_hours < SITE_STATS_MIN_GAP_HOURS {
+            let elapsed_secs = (now - last_ts.with_timezone(&Utc)).num_seconds();
+            if elapsed_secs < min_gap_secs {
+                skipped += 1;
                 continue;
             }
         }
@@ -461,6 +532,7 @@ pub async fn run_daily_site_stats_once(state: &AppState) -> AppResult<usize> {
             Ok(idx) => idx,
             Err(err) => {
                 tracing::warn!(site = %site.code, error = %err, "Skipping daily stats: indexer build failed");
+                failed += 1;
                 continue;
             }
         };
@@ -488,6 +560,7 @@ pub async fn run_daily_site_stats_once(state: &AppState) -> AppResult<usize> {
             }
             Err(err) => {
                 let err_msg = err.to_string();
+                failed += 1;
                 let _ = state
                     .db
                     .update_site_health(site.id, "error", Some(&err_msg))
@@ -498,10 +571,7 @@ pub async fn run_daily_site_stats_once(state: &AppState) -> AppResult<usize> {
                         "error",
                         "site_health",
                         &format!("{} 每日数据采集失败", site.name),
-                        &format!(
-                            "请检查 Cookie / API Key 是否失效：{}",
-                            err_msg
-                        ),
+                        &format!("请检查 Cookie / API Key 是否失效：{}", err_msg),
                         None,
                     )
                     .await;
@@ -509,45 +579,92 @@ pub async fn run_daily_site_stats_once(state: &AppState) -> AppResult<usize> {
         }
     }
 
-    Ok(collected)
+    Ok(SiteStatsReport {
+        total_sites,
+        collected,
+        skipped,
+        failed,
+    })
 }
 
 /// Purge expired admin sessions, expired search_cache entries, and aged RSS rows.
 pub async fn run_housekeeping_once(state: &AppState) {
-    match state.db.purge_expired_sessions().await {
-        Ok(deleted) if deleted > 0 => {
-            tracing::debug!(deleted, "Purged expired admin sessions");
-        }
-        Ok(_) => {}
-        Err(err) => tracing::warn!(error = %err, "Failed to purge expired sessions"),
-    }
-
-    match state.db.prune_expired_search_cache().await {
-        Ok(deleted) if deleted > 0 => {
-            tracing::debug!(deleted, "Pruned expired search_cache entries");
-        }
-        Ok(_) => {}
-        Err(err) => tracing::warn!(error = %err, "Failed to prune search_cache"),
-    }
-
-    match state.db.prune_expired_rss(RSS_RETENTION_DAYS).await {
-        Ok(deleted) if deleted > 0 => {
-            tracing::debug!(deleted, "Pruned aged rss_torrents rows");
-        }
-        Ok(_) => {}
-        Err(err) => tracing::warn!(error = %err, "Failed to prune rss_torrents"),
-    }
+    let _ = run_housekeeping_detailed(state).await;
 }
 
-/// Pull cookies from configured external CookieCloud server when external mode is active.
-pub async fn run_external_cookiecloud_sync_if_enabled(state: &AppState) {
-    let Ok(settings) = state.db.load_settings(&state.cipher).await else {
-        return;
+async fn run_housekeeping_detailed(state: &AppState) -> (u64, u64, u64) {
+    let sessions = match state.db.purge_expired_sessions().await {
+        Ok(deleted) => {
+            if deleted > 0 {
+                tracing::debug!(deleted, "Purged expired admin sessions");
+            }
+            deleted
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "Failed to purge expired sessions");
+            0
+        }
     };
+
+    let cache = match state.db.prune_expired_search_cache().await {
+        Ok(deleted) => {
+            if deleted > 0 {
+                tracing::debug!(deleted, "Pruned expired search_cache entries");
+            }
+            deleted
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "Failed to prune search_cache");
+            0
+        }
+    };
+
+    let rss = match state.db.prune_expired_rss(RSS_RETENTION_DAYS).await {
+        Ok(deleted) => {
+            if deleted > 0 {
+                tracing::debug!(deleted, "Pruned aged rss_torrents rows");
+            }
+            deleted
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "Failed to prune rss_torrents");
+            0
+        }
+    };
+
+    (sessions, cache, rss)
+}
+
+async fn run_external_cookiecloud_sync_detailed(
+    state: &AppState,
+    manual: bool,
+) -> AppResult<String> {
+    let settings = state.db.load_settings(&state.cipher).await?;
     if settings.cookiecloud_mode != "external" || settings.cookiecloud_external_url.is_none() {
-        return;
+        if manual {
+            // In builtin mode, manual trigger still runs sync_from_cookiecloud against the latest pushed blob!
+            let res = sync_from_cookiecloud(state).await?;
+            let matched = if res.matched_sites.is_empty() {
+                "无匹配站点".to_string()
+            } else {
+                res.matched_sites.join(", ")
+            };
+            return Ok(format!(
+                "已按内置 CookieCloud 快照同步 {} 个站点（{matched}）",
+                res.updated_count
+            ));
+        }
+        return Ok("当前为内置接收模式，跳过外部定时拉取".to_string());
     }
-    if let Err(err) = sync_from_cookiecloud(state).await {
-        tracing::warn!(error = %err, "Periodic external CookieCloud sync failed");
-    }
+
+    let res = sync_from_cookiecloud(state).await?;
+    let matched = if res.matched_sites.is_empty() {
+        "无匹配站点".to_string()
+    } else {
+        res.matched_sites.join(", ")
+    };
+    Ok(format!(
+        "已从外部 CookieCloud 同步 {} 个站点（{matched}）",
+        res.updated_count
+    ))
 }
