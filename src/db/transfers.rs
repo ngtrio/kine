@@ -973,6 +973,16 @@ mod tests {
         let db = Database::connect(&tmp.path().join("test.db")).await.unwrap();
         let cipher = MasterCipher::from_secret("test-secret");
 
+        // Verify drop migration removed obsolete `watch_dir_prefix` column
+        let dl_cols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('downloaders')")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert!(
+            !dl_cols.iter().any(|c| c == "watch_dir_prefix"),
+            "expected watch_dir_prefix column to be dropped, found: {dl_cols:?}"
+        );
+
         let dl = db
             .create_downloader(
                 &CreateDownloaderInput {

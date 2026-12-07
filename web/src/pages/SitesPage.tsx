@@ -33,6 +33,7 @@ import {
   type UpdateSitePatch,
 } from "../api/client";
 import { Badge } from "../components/Badge";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { Modal } from "../components/Modal";
 import {
   extractErrorMessage,
@@ -92,6 +93,7 @@ export function SitesPage() {
   const [banner, setBanner] = useState<{ ok: boolean; text: string } | null>(null);
   const [testingSiteId, setTestingSiteId] = useState<number | null>(null);
   const [syncingStatsId, setSyncingStatsId] = useState<number | null>(null);
+  const [deletingSite, setDeletingSite] = useState<SiteView | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingSite, setEditingSite] = useState<SiteView | null>(null);
@@ -188,11 +190,15 @@ export function SitesPage() {
   const deleteSiteMutation = useMutation({
     mutationFn: (id: number) => api.deleteSite(id),
     onSuccess: async () => {
+      setDeletingSite(null);
       setBanner({ ok: true, text: "站点已删除" });
       await queryClient.invalidateQueries({ queryKey: ["sites"] });
       await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
-    onError: (err) => setBanner({ ok: false, text: extractErrorMessage(err, "删除站点失败") }),
+    onError: (err) => {
+      setDeletingSite(null);
+      setBanner({ ok: false, text: extractErrorMessage(err, "删除站点失败") });
+    },
   });
 
   const saveSiteMutation = useMutation({
@@ -551,11 +557,7 @@ export function SitesPage() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (window.confirm(`确定删除站点「${site.name}」？此操作会同时移除其缓存记录。`)) {
-                    deleteSiteMutation.mutate(site.id);
-                  }
-                }}
+                onClick={() => setDeletingSite(site)}
                 title="删除站点"
                 className="rounded border border-kine-line/14 p-1.5 text-kine-muted transition hover:border-kine-crimson hover:text-kine-crimson-text"
               >
@@ -1102,6 +1104,23 @@ export function SitesPage() {
           </div>
         </div>
       </Modal>
+
+      <ConfirmModal
+        open={deletingSite !== null}
+        onClose={() => setDeletingSite(null)}
+        onConfirm={() => {
+          if (deletingSite) deleteSiteMutation.mutate(deletingSite.id);
+        }}
+        title="删除 PT 站点"
+        description={
+          deletingSite
+            ? `确定删除站点「${deletingSite.name} (${deletingSite.code})」？此操作会同时移除其统计快照与本地 RSS 缓存记录。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        pendingLabel="删除中..."
+        pending={deleteSiteMutation.isPending}
+      />
     </div>
   );
 }

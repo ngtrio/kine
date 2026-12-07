@@ -94,6 +94,18 @@ pub struct AddTorrentRequest {
     pub paused: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TorrentState {
+    Stopped,
+    Checking,
+    Queued,
+    Downloading,
+    Seeding,
+    #[default]
+    Unknown,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DownloaderTorrent {
     pub info_hash: String,
@@ -105,6 +117,16 @@ pub struct DownloaderTorrent {
     pub is_finished: bool,
     #[serde(default)]
     pub local_error: Option<String>,
+    #[serde(default)]
+    pub state: TorrentState,
+    #[serde(default)]
+    pub rate_download: u64,
+    #[serde(default)]
+    pub rate_upload: u64,
+    #[serde(default)]
+    pub eta_secs: Option<i64>,
+    #[serde(default)]
+    pub upload_ratio: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,6 +165,8 @@ pub trait Downloader: Send + Sync {
     async fn add_torrent(&self, req: AddTorrentRequest) -> AppResult<String>;
     async fn list_torrents(&self) -> AppResult<Vec<DownloaderTorrent>>;
     async fn get_torrent_files(&self, hash: &str) -> AppResult<Vec<TorrentFileInfo>>;
+    async fn pause_torrent(&self, hash: &str) -> AppResult<()>;
+    async fn resume_torrent(&self, hash: &str) -> AppResult<()>;
     async fn remove_torrent(&self, hash: &str, delete_local_data: bool) -> AppResult<()>;
 }
 

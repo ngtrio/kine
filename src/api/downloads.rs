@@ -1,3 +1,6 @@
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
@@ -11,11 +14,16 @@ use crate::db::transfers::{
     CreateDownloaderInput, DownloadTask, DownloaderView, MediaTransfer, UpdateDownloaderPatch,
     UpsertDownloadTaskInput,
 };
-use crate::domain::{AddTorrentRequest, Downloader, MediaType, PromoType, TorrentItem};
+use crate::domain::{
+    AddTorrentRequest, Downloader, MediaType, PromoType, TorrentFileInfo, TorrentItem, TorrentState,
+};
+use crate::downloader::rebase_remote_download_dir;
 use crate::error::{AppError, AppResult};
 use crate::indexer::registry::build_indexer;
-use crate::organizer::pipeline::resolve_manual_transfer;
+use crate::organizer::pipeline::{organize_download_task, resolve_manual_transfer};
 use crate::scheduler::jobs::run_transmission_poll_once;
+
+const LIVE_POLL_TIMEOUT_SECS: u64 = 3;
 
 pub fn downloads_router() -> Router<AppState> {
     Router::new()
@@ -29,6 +37,9 @@ pub fn downloads_router() -> Router<AppState> {
         .route("/downloads/sync", post(sync_downloads))
         .route("/downloads", get(list_downloads))
         .route("/downloads/{id}", delete(delete_download))
+        .route("/downloads/{id}/pause", post(pause_download))
+        .route("/downloads/{id}/resume", post(resume_download))
+        .route("/downloads/{id}/retry", post(retry_download_organize))
         .route("/transfers", get(list_transfers))
         .route("/transfers/pending", get(list_pending_transfers))
         .route("/transfers/{id}/resolve", post(resolve_transfer))
@@ -136,6 +147,33 @@ pub struct DeleteDownloadResponse {
 pub struct SyncDownloadsResponse {
     pub ok: bool,
     pub processed: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DownloadTaskLive {
+    pub percent_done: f64,
+    pub state: TorrentState,
+    pub rate_download: u64,
+    pub rate_upload: u64,
+    pub eta_secs: Option<i64>,
+    pub upload_ratio: f64,
+    pub is_finished: bool,
+    pub local_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DownloadTaskView {
+    #[serde(flatten)]
+    pub task: DownloadTask,
+    pub live: Option<DownloadTaskLive>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RetryOrganizeResponse {
+    pub task: DownloadTask,
+    pub linked: usize,
+    pub manual_pending: usize,
+    pub failed: usize,
 }
 
 async fn list_downloaders(
@@ -435,10 +473,74 @@ async fn list_downloads(
     _auth: AuthUser,
     State(state): State<AppState>,
     Query(q): Query<ListLimitQuery>,
-) -> AppResult<Json<Vec<DownloadTask>>> {
+) -> AppResult<Json<Vec<DownloadTaskView>>> {
     let limit = q.limit.clamp(1, 500);
     let tasks = state.db.list_download_tasks(limit).await?;
-    Ok(Json(tasks))
+    if tasks.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+
+    let dl_ids: HashSet<i64> = tasks.iter().map(|t| t.downloader_id).collect();
+    let downloaders = state.db.list_downloaders(&state.cipher).await?;
+
+    let mut join_set = tokio::task::JoinSet::new();
+    for dl in downloaders {
+        if !dl_ids.contains(&dl.id) || dl.kind != "transmission" {
+            continue;
+        }
+        let client = dl.to_transmission_client(&state.http_clients);
+        let dl_id = dl.id;
+        join_set.spawn(async move {
+            let res = tokio::time::timeout(
+                Duration::from_secs(LIVE_POLL_TIMEOUT_SECS),
+                client.list_torrents(),
+            )
+            .await;
+            (dl_id, res)
+        });
+    }
+
+    let mut live_map: HashMap<(i64, String), DownloadTaskLive> = HashMap::new();
+    while let Some(joined) = join_set.join_next().await {
+        match joined {
+            Ok((dl_id, Ok(Ok(torrents)))) => {
+                for t in torrents {
+                    live_map.insert(
+                        (dl_id, t.info_hash.to_ascii_lowercase()),
+                        DownloadTaskLive {
+                            percent_done: t.percent_done,
+                            state: t.state,
+                            rate_download: t.rate_download,
+                            rate_upload: t.rate_upload,
+                            eta_secs: t.eta_secs,
+                            upload_ratio: t.upload_ratio,
+                            is_finished: t.is_finished,
+                            local_error: t.local_error,
+                        },
+                    );
+                }
+            }
+            Ok((dl_id, Ok(Err(err)))) => {
+                tracing::debug!(downloader_id = dl_id, error = %err, "Live Transmission stats unavailable");
+            }
+            Ok((dl_id, Err(_))) => {
+                tracing::debug!(downloader_id = dl_id, "Live Transmission stats timed out");
+            }
+            Err(err) => {
+                tracing::debug!(error = %err, "Live Transmission stats task panicked");
+            }
+        }
+    }
+
+    let views = tasks
+        .into_iter()
+        .map(|task| {
+            let live = live_map.remove(&(task.downloader_id, task.info_hash.to_ascii_lowercase()));
+            DownloadTaskView { task, live }
+        })
+        .collect();
+
+    Ok(Json(views))
 }
 
 async fn sync_downloads(
@@ -449,6 +551,172 @@ async fn sync_downloads(
     Ok(Json(SyncDownloadsResponse {
         ok: true,
         processed,
+    }))
+}
+
+async fn pause_download(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Json<serde_json::Value>> {
+    let Some(task) = state.db.get_download_task(id).await? else {
+        return Err(AppError::NotFound(format!("download task {id} not found")));
+    };
+    let Some(dl) = state
+        .db
+        .get_downloader(task.downloader_id, &state.cipher)
+        .await?
+    else {
+        return Err(AppError::NotFound(format!(
+            "downloader {} not found",
+            task.downloader_id
+        )));
+    };
+    if dl.kind != "transmission" {
+        return Err(AppError::BadRequest(format!(
+            "downloader kind '{}' is not supported in V1",
+            dl.kind
+        )));
+    }
+
+    let tr_client = dl.to_transmission_client(&state.http_clients);
+    tr_client.pause_torrent(&task.info_hash).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn resume_download(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Json<serde_json::Value>> {
+    let Some(task) = state.db.get_download_task(id).await? else {
+        return Err(AppError::NotFound(format!("download task {id} not found")));
+    };
+    let Some(dl) = state
+        .db
+        .get_downloader(task.downloader_id, &state.cipher)
+        .await?
+    else {
+        return Err(AppError::NotFound(format!(
+            "downloader {} not found",
+            task.downloader_id
+        )));
+    };
+    if dl.kind != "transmission" {
+        return Err(AppError::BadRequest(format!(
+            "downloader kind '{}' is not supported in V1",
+            dl.kind
+        )));
+    }
+
+    let tr_client = dl.to_transmission_client(&state.http_clients);
+    tr_client.resume_torrent(&task.info_hash).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn retry_download_organize(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Json<RetryOrganizeResponse>> {
+    let _poll_guard = state.transmission_poll_lock.lock().await;
+    let Some(mut task) = state.db.get_download_task(id).await? else {
+        return Err(AppError::NotFound(format!("download task {id} not found")));
+    };
+
+    let mut files: Option<Vec<TorrentFileInfo>> = None;
+
+    if let Some(dl) = state
+        .db
+        .get_downloader(task.downloader_id, &state.cipher)
+        .await?
+        && dl.kind == "transmission"
+    {
+        let tr_client = dl.to_transmission_client(&state.http_clients);
+        if let Ok(remote_root) = tr_client.default_download_dir().await
+            && let Ok(torrents) = tr_client.list_torrents().await
+            && let Some(tr) = torrents
+                .into_iter()
+                .find(|t| t.info_hash.eq_ignore_ascii_case(&task.info_hash))
+        {
+            if let Some(ref local_err) = tr.local_error {
+                let msg = format!("Transmission 本地错误: {local_err}");
+                let _ = state
+                    .db
+                    .update_download_task_status(task.id, "failed", Some(&msg), false)
+                    .await;
+                return Err(AppError::BadRequest(msg));
+            }
+            if !tr.is_finished {
+                return Err(AppError::BadRequest(format!(
+                    "种子尚未下载完成（当前进度 {:.1}%），请等待完成后再整理",
+                    tr.percent_done * 100.0
+                )));
+            }
+            let Some(local_dir) =
+                rebase_remote_download_dir(&tr.download_dir, &remote_root, &dl.default_download_dir)
+            else {
+                let msg = format!(
+                    "种子保存路径 '{}' 不在 Transmission 默认下载目录 '{}' 下，无法映射到 Kine 本地目录 '{}'",
+                    tr.download_dir, remote_root, dl.default_download_dir
+                );
+                let _ = state
+                    .db
+                    .update_download_task_status(task.id, "failed", Some(&msg), true)
+                    .await;
+                return Err(AppError::BadRequest(msg));
+            };
+
+            let _ = state
+                .db
+                .update_download_task_metadata(task.id, &local_dir, tr.total_size as i64)
+                .await;
+            task.save_path = local_dir;
+            task.total_size_bytes = tr.total_size as i64;
+
+            if let Ok(fetched) = tr_client.get_torrent_files(&task.info_hash).await {
+                let _ = state
+                    .db
+                    .replace_torrent_fingerprints(task.id, &task.info_hash, &fetched)
+                    .await;
+                files = Some(fetched);
+            }
+        }
+    }
+
+    let file_list = match files {
+        Some(f) => f,
+        None => state
+            .db
+            .list_fingerprints_for_task(task.id)
+            .await?
+            .into_iter()
+            .map(|fp| TorrentFileInfo {
+                relative_path: fp.relative_path,
+                length: fp.file_size_bytes.max(0) as u64,
+            })
+            .collect(),
+    };
+
+    state
+        .db
+        .update_download_task_status(task.id, "completed", None, true)
+        .await?;
+    task.status = "completed".to_string();
+    task.error_msg = None;
+
+    let summary = organize_download_task(&state, &task, &file_list).await?;
+    let refreshed = state
+        .db
+        .get_download_task(task.id)
+        .await?
+        .unwrap_or(task);
+
+    Ok(Json(RetryOrganizeResponse {
+        task: refreshed,
+        linked: summary.linked,
+        manual_pending: summary.manual_pending,
+        failed: summary.failed,
     }))
 }
 

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   HardDrive,
+  KeyRound,
   Lock,
   Save,
   Settings2,
@@ -45,6 +46,12 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
   const [cookiecloudUuid, setCookiecloudUuid] = useState("");
   const [cookiecloudPassword, setCookiecloudPassword] = useState("");
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordFeedback, setPasswordFeedback] = useState<{ ok: boolean; text: string } | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!data) return;
@@ -95,6 +102,42 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
             ? err.message
             : "保存失败";
       setFeedback({ ok: false, text: msg });
+    },
+  });
+
+  const changePasswordMutation = useMutation({
+    mutationFn: async () => {
+      if (!currentPassword) {
+        throw new Error("请输入当前密码");
+      }
+      if (newPassword.length < 8) {
+        throw new Error("新密码长度不能少于 8 位");
+      }
+      if (newPassword !== confirmPassword) {
+        throw new Error("两次输入的新密码不一致");
+      }
+      return api.changePassword(currentPassword, newPassword);
+    },
+    onSuccess: (res) => {
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setPasswordFeedback({
+        ok: true,
+        text:
+          res.revoked_sessions > 0
+            ? `密码已修改，并已注销其他 ${res.revoked_sessions} 个设备会话`
+            : "管理员密码已更新",
+      });
+    },
+    onError: (err: unknown) => {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "修改密码失败";
+      setPasswordFeedback({ ok: false, text: msg });
     },
   });
 
@@ -157,8 +200,9 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
               LOADING CONFIGURATION...
             </div>
           ) : (
+            <div className="max-w-3xl space-y-5">
             <form
-              className="max-w-3xl space-y-5"
+              className="space-y-5"
               onSubmit={(e) => {
                 e.preventDefault();
                 setFeedback(null);
@@ -391,6 +435,85 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
                 </div>
               </section>
             </form>
+
+            {/* 5. Admin Password Security */}
+            <form
+              className="space-y-4 rounded border border-kine-line/10 bg-kine-surface p-5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setPasswordFeedback(null);
+                changePasswordMutation.mutate();
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h3 className="font-tech text-[11px] uppercase tracking-[0.18em] text-kine-accent">
+                  05 // 管理员账号安全
+                </h3>
+                <button
+                  type="submit"
+                  disabled={changePasswordMutation.isPending}
+                  className="kine-btn-ghost px-3.5 py-1.5 text-xs"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  {changePasswordMutation.isPending ? "修改中..." : "更新密码"}
+                </button>
+              </div>
+
+              {passwordFeedback && (
+                <div
+                  className={`flex items-center gap-2 rounded border px-4 py-2.5 text-xs ${
+                    passwordFeedback.ok
+                      ? "border-kine-sage/35 bg-kine-sage/10 text-kine-sage-text"
+                      : "border-kine-crimson/40 bg-kine-crimson/12 text-kine-crimson-text"
+                  }`}
+                >
+                  {passwordFeedback.ok && <Check className="h-4 w-4" />}
+                  {passwordFeedback.text}
+                </div>
+              )}
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1.5 block text-xs text-kine-secondary">当前密码</label>
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="输入当前登录密码"
+                    className="kine-input font-tech text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs text-kine-secondary">
+                    新密码（至少 8 位）
+                  </label>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="输入新密码"
+                    className="kine-input font-tech text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs text-kine-secondary">确认新密码</label>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="再次输入新密码"
+                    className="kine-input font-tech text-xs"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-kine-muted">
+                修改密码后会保持当前浏览器登录状态，并自动注销其他设备上的历史会话。
+              </p>
+            </form>
+            </div>
           )}
         </div>
       )}

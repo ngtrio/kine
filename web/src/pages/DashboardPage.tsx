@@ -14,6 +14,7 @@ import { MediaPoster } from "../components/MediaPoster";
 import {
   episodeStatusMeta,
   formatBytes,
+  formatDateTime,
   formatEpisodeCode,
   formatNumber,
   formatRatio,
@@ -489,7 +490,7 @@ export function DashboardPage() {
                           <span className={`font-semibold ${levelCls}`}>{ev.level}</span>
                           <span className="text-kine-faint">/ {ev.category}</span>
                           <span className="text-kine-faint">
-                            {ev.created_at.replace("T", " ").replace("Z", "").slice(5, 16)}
+                            {formatDateTime(ev.created_at).slice(5, 16)}
                           </span>
                         </div>
                         <div className="text-xs font-medium text-kine-ink">{ev.title}</div>

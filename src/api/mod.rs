@@ -68,6 +68,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
+        .route("/auth/change-password", post(auth::change_password))
         .route("/dashboard", get(events::dashboard))
         .route(
             "/settings",

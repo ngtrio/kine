@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::RwLock;
 
-use crate::domain::{AddTorrentRequest, Downloader, DownloaderTorrent, TorrentFileInfo};
+use crate::domain::{
+    AddTorrentRequest, Downloader, DownloaderTorrent, TorrentFileInfo, TorrentState,
+};
 use crate::error::{AppError, AppResult};
 
 const SESSION_HEADER: &str = "X-Transmission-Session-Id";
@@ -284,7 +286,12 @@ impl Downloader for TransmissionClient {
                         "isFinished",
                         "leftUntilDone",
                         "error",
-                        "errorString"
+                        "errorString",
+                        "status",
+                        "rateDownload",
+                        "rateUpload",
+                        "eta",
+                        "uploadRatio"
                     ]
                 }),
             )
@@ -312,18 +319,37 @@ impl Downloader for TransmissionClient {
                 } else {
                     None
                 };
+                let state = match t.status {
+                    Some(0) => TorrentState::Stopped,
+                    Some(1 | 2) => TorrentState::Checking,
+                    Some(3) => TorrentState::Queued,
+                    Some(4) => TorrentState::Downloading,
+                    Some(5 | 6) => TorrentState::Seeding,
+                    _ => TorrentState::Unknown,
+                };
                 let is_complete = local_error.is_none()
                     && ((t.percent_done >= 1.0 && t.left_until_done.unwrap_or(0) == 0)
                         || t.is_finished);
+                let eta_secs = t.eta.filter(|&v| v >= 0);
+                let upload_ratio = if t.upload_ratio.is_finite() && t.upload_ratio >= 0.0 {
+                    t.upload_ratio
+                } else {
+                    0.0
+                };
                 DownloaderTorrent {
                     info_hash: t.hash_string.to_ascii_lowercase(),
                     name: t.name,
                     download_dir: t.download_dir,
                     labels: t.labels,
-                    percent_done: t.percent_done,
+                    percent_done: t.percent_done.clamp(0.0, 1.0),
                     total_size: t.total_size,
                     is_finished: is_complete,
                     local_error,
+                    state,
+                    rate_download: t.rate_download,
+                    rate_upload: t.rate_upload,
+                    eta_secs,
+                    upload_ratio,
                 }
             })
             .collect())
@@ -359,6 +385,26 @@ impl Downloader for TransmissionClient {
                 length: f.length,
             })
             .collect())
+    }
+
+    async fn pause_torrent(&self, hash: &str) -> AppResult<()> {
+        let target_hash = hash.trim().to_ascii_lowercase();
+        if target_hash.is_empty() {
+            return Ok(());
+        }
+        self.call("torrent-stop", json!({ "ids": [target_hash] }))
+            .await?;
+        Ok(())
+    }
+
+    async fn resume_torrent(&self, hash: &str) -> AppResult<()> {
+        let target_hash = hash.trim().to_ascii_lowercase();
+        if target_hash.is_empty() {
+            return Ok(());
+        }
+        self.call("torrent-start", json!({ "ids": [target_hash] }))
+            .await?;
+        Ok(())
     }
 
     async fn remove_torrent(&self, hash: &str, delete_local_data: bool) -> AppResult<()> {
@@ -458,6 +504,16 @@ struct RawTorrent {
     error: i64,
     #[serde(rename = "errorString", default)]
     error_string: String,
+    #[serde(default)]
+    status: Option<i64>,
+    #[serde(rename = "rateDownload", default)]
+    rate_download: u64,
+    #[serde(rename = "rateUpload", default)]
+    rate_upload: u64,
+    #[serde(default)]
+    eta: Option<i64>,
+    #[serde(rename = "uploadRatio", default)]
+    upload_ratio: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -508,6 +564,8 @@ mod tests {
         expected_sid: String,
         handshake_count: Arc<AtomicUsize>,
         seen_labels: Arc<RwLock<Vec<String>>>,
+        paused: Arc<RwLock<Vec<String>>>,
+        resumed: Arc<RwLock<Vec<String>>>,
         removed: Arc<RwLock<Vec<(String, bool)>>>,
     }
 
@@ -570,6 +628,32 @@ mod tests {
                 "arguments": {}
             }))
             .into_response(),
+            "torrent-stop" => {
+                if let Some(ids) = body.pointer("/arguments/ids").and_then(Value::as_array) {
+                    let mut guard = state.paused.write().await;
+                    for id in ids.iter().filter_map(Value::as_str) {
+                        guard.push(id.to_string());
+                    }
+                }
+                Json(json!({
+                    "result": "success",
+                    "arguments": {}
+                }))
+                .into_response()
+            }
+            "torrent-start" => {
+                if let Some(ids) = body.pointer("/arguments/ids").and_then(Value::as_array) {
+                    let mut guard = state.resumed.write().await;
+                    for id in ids.iter().filter_map(Value::as_str) {
+                        guard.push(id.to_string());
+                    }
+                }
+                Json(json!({
+                    "result": "success",
+                    "arguments": {}
+                }))
+                .into_response()
+            }
             "torrent-remove" => {
                 let delete_local = body
                     .pointer("/arguments/delete-local-data")
@@ -616,7 +700,12 @@ mod tests {
                                     "percentDone": 1.0,
                                     "totalSize": 15000082410_u64,
                                     "isFinished": false,
-                                    "leftUntilDone": 0
+                                    "leftUntilDone": 0,
+                                    "status": 6,
+                                    "rateDownload": 0,
+                                    "rateUpload": 512000,
+                                    "eta": -1,
+                                    "uploadRatio": 1.25
                                 },
                                 {
                                     "id": 8,
@@ -627,7 +716,12 @@ mod tests {
                                     "percentDone": 0.42,
                                     "totalSize": 5000000000_u64,
                                     "isFinished": false,
-                                    "leftUntilDone": 2900000000_u64
+                                    "leftUntilDone": 2900000000_u64,
+                                    "status": 4,
+                                    "rateDownload": 12500000,
+                                    "rateUpload": 0,
+                                    "eta": 232,
+                                    "uploadRatio": 0.05
                                 }
                             ]
                         }
@@ -645,6 +739,8 @@ mod tests {
             expected_sid: "test-session-token-123".to_string(),
             handshake_count: Arc::new(AtomicUsize::new(0)),
             seen_labels: Arc::new(RwLock::new(Vec::new())),
+            paused: Arc::new(RwLock::new(Vec::new())),
+            resumed: Arc::new(RwLock::new(Vec::new())),
             removed: Arc::new(RwLock::new(Vec::new())),
         };
         let app = Router::new()
@@ -691,12 +787,26 @@ mod tests {
         let list = client.list_torrents().await.unwrap();
         assert_eq!(list.len(), 2);
         assert!(list[0].is_finished);
+        assert_eq!(list[0].state, TorrentState::Seeding);
+        assert_eq!(list[0].rate_upload, 512_000);
+        assert_eq!(list[0].eta_secs, None);
+        assert!((list[0].upload_ratio - 1.25).abs() < f64::EPSILON);
+
         assert!(!list[1].is_finished);
+        assert_eq!(list[1].state, TorrentState::Downloading);
+        assert_eq!(list[1].rate_download, 12_500_000);
+        assert_eq!(list[1].eta_secs, Some(232));
 
         let files = client.get_torrent_files(&hash).await.unwrap();
         assert_eq!(files.len(), 2);
         assert_eq!(files[0].length, 15_000_000_000);
         assert_eq!(files[1].relative_path, "Inception.2010/Inception.2010.2160p.chs.srt");
+
+        client.pause_torrent(&hash).await.unwrap();
+        assert_eq!(*state.paused.read().await, vec![hash.clone()]);
+
+        client.resume_torrent(&hash).await.unwrap();
+        assert_eq!(*state.resumed.read().await, vec![hash.clone()]);
 
         client.remove_torrent(&hash, true).await.unwrap();
         assert_eq!(
@@ -756,6 +866,11 @@ mod tests {
             total_size: 1000,
             is_finished: true,
             local_error: None,
+            state: TorrentState::Seeding,
+            rate_download: 0,
+            rate_upload: 0,
+            eta_secs: None,
+            upload_ratio: 0.0,
         };
 
         // Unlabeled completed torrents are ignored

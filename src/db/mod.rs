@@ -99,6 +99,59 @@ impl Database {
         }))
     }
 
+    pub async fn find_admin_by_id(&self, user_id: i64) -> AppResult<Option<AdminUserRow>> {
+        let row = sqlx::query("SELECT id, username, password_hash FROM admin_users WHERE id = ?1")
+            .bind(user_id)
+            .fetch_optional(&self.pool)
+            .await?;
+
+        Ok(row.map(|r| AdminUserRow {
+            id: r.get("id"),
+            username: r.get("username"),
+            password_hash: r.get("password_hash"),
+        }))
+    }
+
+    /// Update an admin user's Argon2id password hash and revoke all other active sessions
+    /// (preserving `keep_token_hash` so the caller stays signed in).
+    pub async fn update_admin_password(
+        &self,
+        user_id: i64,
+        password_hash: &str,
+        keep_token_hash: Option<&str>,
+    ) -> AppResult<u64> {
+        let mut tx = self.pool.begin().await?;
+
+        sqlx::query("UPDATE admin_users SET password_hash = ?1 WHERE id = ?2")
+            .bind(password_hash)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+
+        let revoked = match keep_token_hash {
+            Some(current) => {
+                sqlx::query(
+                    "DELETE FROM admin_sessions WHERE user_id = ?1 AND token_hash != ?2",
+                )
+                .bind(user_id)
+                .bind(current)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected()
+            }
+            None => {
+                sqlx::query("DELETE FROM admin_sessions WHERE user_id = ?1")
+                    .bind(user_id)
+                    .execute(&mut *tx)
+                    .await?
+                    .rows_affected()
+            }
+        };
+
+        tx.commit().await?;
+        Ok(revoked)
+    }
+
     pub async fn create_session(
         &self,
         token_hash: &str,

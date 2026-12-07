@@ -17,6 +17,7 @@ import {
   type UpdateDownloaderPatch,
 } from "../../api/client";
 import { Badge } from "../Badge";
+import { ConfirmModal } from "../ConfirmModal";
 import { Modal } from "../Modal";
 import { extractErrorMessage } from "../../lib/format";
 
@@ -52,6 +53,7 @@ export function DownloadersSection() {
   const [formError, setFormError] = useState<string | null>(null);
   const [testingId, setTestingId] = useState<number | null>(null);
   const [banner, setBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [deletingDownloader, setDeletingDownloader] = useState<DownloaderView | null>(null);
 
   const { data: downloaders = [], isLoading, error } = useQuery({
     queryKey: ["downloaders"],
@@ -133,10 +135,14 @@ export function DownloadersSection() {
   const deleteMutation = useMutation({
     mutationFn: (id: number) => api.deleteDownloader(id),
     onSuccess: async () => {
+      setDeletingDownloader(null);
       setBanner({ ok: true, text: "已删除下载器实例" });
       await queryClient.invalidateQueries({ queryKey: ["downloaders"] });
     },
-    onError: (err) => setBanner({ ok: false, text: extractErrorMessage(err, "删除失败") }),
+    onError: (err) => {
+      setDeletingDownloader(null);
+      setBanner({ ok: false, text: extractErrorMessage(err, "删除失败") });
+    },
   });
 
   const openCreate = () => {
@@ -276,11 +282,7 @@ export function DownloadersSection() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (window.confirm(`确定删除下载器「${dl.name}」？`)) {
-                            deleteMutation.mutate(dl.id);
-                          }
-                        }}
+                        onClick={() => setDeletingDownloader(dl)}
                         title="删除"
                         className="rounded border border-kine-line/14 p-1.5 text-kine-muted transition hover:border-kine-crimson hover:text-kine-crimson-text"
                       >
@@ -475,6 +477,23 @@ export function DownloadersSection() {
           </div>
         </div>
       </Modal>
+
+      <ConfirmModal
+        open={deletingDownloader !== null}
+        onClose={() => setDeletingDownloader(null)}
+        onConfirm={() => {
+          if (deletingDownloader) deleteMutation.mutate(deletingDownloader.id);
+        }}
+        title="删除下载器实例"
+        description={
+          deletingDownloader
+            ? `确定删除下载器「${deletingDownloader.name}」？不会删除 Transmission 容器中已有的种子和文件。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        pendingLabel="删除中..."
+        pending={deleteMutation.isPending}
+      />
     </div>
   );
 }

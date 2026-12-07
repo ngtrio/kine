@@ -17,6 +17,7 @@ import {
   type SubscriptionWithEpisodes,
 } from "../api/client";
 import { Badge } from "../components/Badge";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { MediaPoster } from "../components/MediaPoster";
 import {
   episodeStatusMeta,
@@ -36,6 +37,7 @@ export function SubscriptionsPage() {
     Record<number, { ok: boolean; text: string }>
   >({});
   const [banner, setBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [deletingSub, setDeletingSub] = useState<SubscriptionWithEpisodes | null>(null);
 
   const { data: subscriptions = [], isLoading, error } = useQuery({
     queryKey: ["subscriptions"],
@@ -93,11 +95,15 @@ export function SubscriptionsPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: number) => api.deleteSubscription(id),
     onSuccess: async () => {
+      setDeletingSub(null);
       setBanner({ ok: true, text: "已移除订阅" });
       await queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
       await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
-    onError: (err) => setBanner({ ok: false, text: extractErrorMessage(err, "删除订阅失败") }),
+    onError: (err) => {
+      setDeletingSub(null);
+      setBanner({ ok: false, text: extractErrorMessage(err, "删除订阅失败") });
+    },
   });
 
   const counts = useMemo(() => {
@@ -243,15 +249,28 @@ export function SubscriptionsPage() {
                   patch: { scoring_profile_id: profileId },
                 })
               }
-              onDelete={() => {
-                if (window.confirm(`确定删除订阅「${sub.title}」？`)) {
-                  deleteMutation.mutate(sub.id);
-                }
-              }}
+              onDelete={() => setDeletingSub(sub)}
             />
           ))}
         </div>
       )}
+
+      <ConfirmModal
+        open={deletingSub !== null}
+        onClose={() => setDeletingSub(null)}
+        onConfirm={() => {
+          if (deletingSub) deleteMutation.mutate(deletingSub.id);
+        }}
+        title="删除追更订阅"
+        description={
+          deletingSub
+            ? `确定删除订阅「${deletingSub.title}」？已下载和已入库的媒体文件不受影响。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        pendingLabel="删除中..."
+        pending={deleteMutation.isPending}
+      />
     </div>
   );
 }

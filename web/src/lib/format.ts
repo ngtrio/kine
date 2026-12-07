@@ -9,6 +9,26 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${val >= 100 ? val.toFixed(0) : val >= 10 ? val.toFixed(1) : val.toFixed(2)} ${units[idx]}`;
 }
 
+export function formatSpeed(bytesPerSec: number | null | undefined): string {
+  if (bytesPerSec == null || !Number.isFinite(bytesPerSec) || bytesPerSec < 0) return "—";
+  return `${formatBytes(bytesPerSec)}/s`;
+}
+
+export function formatEta(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "—";
+  const total = Math.floor(seconds);
+  if (total < 60) return `${total}s`;
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  if (mins < 60) return `${mins}m ${String(secs).padStart(2, "0")}s`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (hours < 24) return `${hours}h ${String(remMins).padStart(2, "0")}m`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return `${days}d ${remHours}h`;
+}
+
 export function formatRatio(ratio: number | null | undefined): string {
   if (ratio == null || !Number.isFinite(ratio)) return "—";
   if (ratio >= 100) return "∞";
@@ -22,7 +42,24 @@ export function formatNumber(val: number | null | undefined): string {
 
 export function formatDateTime(ts: string | null | undefined): string {
   if (!ts) return "—";
-  return ts.replace("T", " ").replace("Z", "").slice(0, 19);
+  const trimmed = ts.trim();
+  if (!trimmed) return "—";
+
+  // Normalize SQLite UTC timestamps ("YYYY-MM-DD HH:MM:SS" or ISO without timezone) as UTC
+  // so `Date` converts them accurately into the browser's local timezone.
+  const hasTz = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(trimmed);
+  const isoCandidate = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(trimmed)
+    ? `${trimmed.replace(" ", "T")}${hasTz ? "" : "Z"}`
+    : !hasTz && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed)
+      ? `${trimmed}Z`
+      : trimmed;
+
+  const d = new Date(isoCandidate);
+  if (Number.isNaN(d.getTime())) {
+    return trimmed.replace("T", " ").replace("Z", "").slice(0, 19);
+  }
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 export function tmdbPosterUrl(

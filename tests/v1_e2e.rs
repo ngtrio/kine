@@ -141,6 +141,7 @@ async fn v1_security_auth_gate_encryption_and_no_secret_leaks() {
     // 1. Every protected /api/v1/* endpoint MUST reject unauthenticated requests with 401
     let protected_routes: &[(Method, &str, Option<Value>)] = &[
         (Method::GET, "/api/v1/auth/me", None),
+        (Method::POST, "/api/v1/auth/change-password", Some(json!({}))),
         (Method::GET, "/api/v1/dashboard", None),
         (Method::GET, "/api/v1/settings", None),
         (Method::PUT, "/api/v1/settings", Some(json!({}))),
@@ -176,6 +177,9 @@ async fn v1_security_auth_gate_encryption_and_no_secret_leaks() {
         (Method::POST, "/api/v1/downloads/sync", None),
         (Method::GET, "/api/v1/downloads", None),
         (Method::DELETE, "/api/v1/downloads/1", None),
+        (Method::POST, "/api/v1/downloads/1/pause", None),
+        (Method::POST, "/api/v1/downloads/1/resume", None),
+        (Method::POST, "/api/v1/downloads/1/retry", None),
         (Method::GET, "/api/v1/transfers", None),
         (Method::GET, "/api/v1/transfers/pending", None),
         (Method::POST, "/api/v1/transfers/1/resolve", Some(json!({}))),
@@ -2398,4 +2402,374 @@ async fn transmission_removed_torrent_reconciliation_and_delete_download_api() {
     );
 
     tr_srv.abort();
+}
+
+#[tokio::test]
+async fn download_live_stats_pause_resume_and_retry_organize() {
+    #[derive(Clone)]
+    struct MockLiveTr {
+        status: Arc<RwLock<i64>>,
+        percent_done: Arc<RwLock<f64>>,
+        rate_download: Arc<RwLock<u64>>,
+        eta: Arc<RwLock<i64>>,
+        is_finished: Arc<RwLock<bool>>,
+    }
+
+    let tmp = TempDir::new().unwrap();
+    let dl_dir = tmp.path().join("downloads");
+    let movies_dir = tmp.path().join("media").join("movie");
+    let tv_dir = tmp.path().join("media").join("series");
+    std::fs::create_dir_all(&dl_dir).unwrap();
+    std::fs::create_dir_all(&movies_dir).unwrap();
+    std::fs::create_dir_all(&tv_dir).unwrap();
+
+    let movie_rel = "Interstellar.2014.2160p.BluRay/Interstellar.2014.2160p.BluRay.mkv";
+    let movie_src = dl_dir.join(movie_rel);
+    std::fs::create_dir_all(movie_src.parent().unwrap()).unwrap();
+    std::fs::write(&movie_src, b"interstellar-4k-stream").unwrap();
+
+    let hash = "5555555555555555555555555555555555555555";
+    let tr_state = MockLiveTr {
+        status: Arc::new(RwLock::new(4)), // downloading
+        percent_done: Arc::new(RwLock::new(0.45)),
+        rate_download: Arc::new(RwLock::new(24_000_000)),
+        eta: Arc::new(RwLock::new(185)),
+        is_finished: Arc::new(RwLock::new(false)),
+    };
+
+    let tr_router = Router::new()
+        .route(
+            "/transmission/rpc",
+            post(
+                move |State(st): State<MockLiveTr>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                    if headers
+                        .get("X-Transmission-Session-Id")
+                        .and_then(|v| v.to_str().ok())
+                        != Some("tr-live-sid")
+                    {
+                        let mut resp = StatusCode::CONFLICT.into_response();
+                        resp.headers_mut().insert(
+                            "X-Transmission-Session-Id",
+                            HeaderValue::from_static("tr-live-sid"),
+                        );
+                        return resp;
+                    }
+                    match body.get("method").and_then(Value::as_str).unwrap_or("") {
+                        "session-get" => Json(json!({
+                            "result": "success",
+                            "arguments": {
+                                "version": "4.0.6 (mock)",
+                                "rpc-version": 17,
+                                "download-dir": "/download1"
+                            }
+                        }))
+                        .into_response(),
+                        "torrent-stop" => {
+                            *st.status.write().await = 0;
+                            *st.rate_download.write().await = 0;
+                            Json(json!({ "result": "success", "arguments": {} })).into_response()
+                        }
+                        "torrent-start" => {
+                            *st.status.write().await = 4;
+                            *st.rate_download.write().await = 24_000_000;
+                            Json(json!({ "result": "success", "arguments": {} })).into_response()
+                        }
+                        "torrent-get" => {
+                            if body.pointer("/arguments/ids").is_some() {
+                                return Json(json!({
+                                    "result": "success",
+                                    "arguments": {
+                                        "torrents": [{
+                                            "hashString": hash,
+                                            "files": [{ "name": movie_rel, "length": 22_u64 }]
+                                        }]
+                                    }
+                                }))
+                                .into_response();
+                            }
+                            let is_done = *st.is_finished.read().await;
+                            Json(json!({
+                                "result": "success",
+                                "arguments": {
+                                    "torrents": [{
+                                        "id": 1,
+                                        "hashString": hash,
+                                        "name": "Interstellar.2014.2160p.BluRay",
+                                        "downloadDir": "/download1",
+                                        "labels": ["kine"],
+                                        "percentDone": *st.percent_done.read().await,
+                                        "totalSize": 22_u64,
+                                        "isFinished": is_done,
+                                        "leftUntilDone": if is_done { 0 } else { 12 },
+                                        "status": *st.status.read().await,
+                                        "rateDownload": *st.rate_download.read().await,
+                                        "rateUpload": if is_done { 128_000_u64 } else { 0_u64 },
+                                        "eta": *st.eta.read().await,
+                                        "uploadRatio": if is_done { 0.8 } else { 0.0 }
+                                    }]
+                                }
+                            }))
+                            .into_response()
+                        }
+                        _ => Json(json!({ "result": "success", "arguments": {} })).into_response(),
+                    }
+                },
+            ),
+        )
+        .with_state(tr_state.clone());
+    let (tr_url, tr_srv) = spawn_mock_server(tr_router).await;
+
+    let state = AppState::initialize(test_config(&tmp)).await.unwrap();
+    let app = build_router(state.clone());
+    let cookie = setup_admin_cookie(&app).await;
+
+    // Configure local media dirs (no TMDB key needed since task has known metadata)
+    let set_res = req_raw(
+        &app,
+        Method::PUT,
+        "/api/v1/settings",
+        Some(&cookie),
+        Some(json!({
+            "movies_dir": movies_dir.to_string_lossy(),
+            "tv_dir": tv_dir.to_string_lossy(),
+            "movie_template": "{title} ({year})/{title} ({year}) - {resolution}.{ext}"
+        })),
+    )
+    .await;
+    assert_eq!(set_res.status(), StatusCode::OK);
+
+    let dl_res = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/downloaders",
+        Some(&cookie),
+        Some(json!({
+            "name": "Live TR",
+            "kind": "transmission",
+            "rpc_url": format!("{tr_url}/transmission/rpc"),
+            "default_download_dir": dl_dir.to_string_lossy(),
+            "managed_label": "kine",
+            "is_default": true
+        })),
+    )
+    .await;
+    assert_eq!(dl_res.status(), StatusCode::CREATED);
+    let dl_id = read_json(dl_res).await["id"].as_i64().unwrap();
+
+    let task = state
+        .db
+        .upsert_download_task(&UpsertDownloadTaskInput {
+            downloader_id: dl_id,
+            info_hash: hash.to_string(),
+            site_id: None,
+            site_torrent_id: None,
+            tmdb_id: Some(157336),
+            media_type: Some("movie".to_string()),
+            subscription_id: None,
+            title: "Interstellar.2014.2160p.BluRay".to_string(),
+            save_path: dl_dir.to_string_lossy().to_string(),
+            total_size_bytes: 22,
+            source: "app".to_string(),
+            status: "downloading".to_string(),
+            error_msg: None,
+        })
+        .await
+        .unwrap();
+
+    // 1. Live telemetry attached on GET /api/v1/downloads
+    let list_res = req_raw(&app, Method::GET, "/api/v1/downloads", Some(&cookie), None).await;
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let list_json = read_json(list_res).await;
+    let item = &list_json.as_array().unwrap()[0];
+    assert_eq!(item["live"]["state"], "downloading");
+    assert_eq!(item["live"]["rate_download"], 24_000_000);
+    assert_eq!(item["live"]["eta_secs"], 185);
+
+    // 2. Pause -> live state transitions to `stopped`
+    let pause_res = req_raw(
+        &app,
+        Method::POST,
+        &format!("/api/v1/downloads/{}/pause", task.id),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(pause_res.status(), StatusCode::OK);
+    let after_pause = read_json(
+        req_raw(&app, Method::GET, "/api/v1/downloads", Some(&cookie), None).await,
+    )
+    .await;
+    assert_eq!(after_pause[0]["live"]["state"], "stopped");
+    assert_eq!(after_pause[0]["live"]["rate_download"], 0);
+
+    // 3. Resume -> live state transitions back to `downloading`
+    let resume_res = req_raw(
+        &app,
+        Method::POST,
+        &format!("/api/v1/downloads/{}/resume", task.id),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(resume_res.status(), StatusCode::OK);
+    let after_resume = read_json(
+        req_raw(&app, Method::GET, "/api/v1/downloads", Some(&cookie), None).await,
+    )
+    .await;
+    assert_eq!(after_resume[0]["live"]["state"], "downloading");
+
+    // 4. Retry organize while still incomplete returns 400
+    let early_retry = req_raw(
+        &app,
+        Method::POST,
+        &format!("/api/v1/downloads/{}/retry", task.id),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(early_retry.status(), StatusCode::BAD_REQUEST);
+
+    // 5. Mark torrent finished & simulate previously failed task -> retry organizes cleanly
+    *tr_state.status.write().await = 6;
+    *tr_state.percent_done.write().await = 1.0;
+    *tr_state.rate_download.write().await = 0;
+    *tr_state.eta.write().await = -1;
+    *tr_state.is_finished.write().await = true;
+    state
+        .db
+        .update_download_task_status(task.id, "failed", Some("temporary error"), false)
+        .await
+        .unwrap();
+
+    let retry_res = req_raw(
+        &app,
+        Method::POST,
+        &format!("/api/v1/downloads/{}/retry", task.id),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(retry_res.status(), StatusCode::OK);
+    let retry_json = read_json(retry_res).await;
+    assert_eq!(retry_json["linked"], 1);
+    assert_eq!(retry_json["failed"], 0);
+    assert_eq!(retry_json["task"]["status"], "organized");
+
+    let expected_target = movies_dir
+        .join("Interstellar (2014)")
+        .join("Interstellar (2014) - 2160p.mkv");
+    assert!(expected_target.exists(), "retried hardlink missing");
+    #[cfg(unix)]
+    assert!(same_inode(&movie_src, &expected_target));
+
+    tr_srv.abort();
+}
+
+#[tokio::test]
+async fn admin_change_password_verifies_current_and_revokes_other_sessions() {
+    let tmp = TempDir::new().unwrap();
+    let state = AppState::initialize(test_config(&tmp)).await.unwrap();
+    let app = build_router(state.clone());
+
+    let cookie_primary = setup_admin_cookie(&app).await;
+
+    // Sign in from a second device
+    let second_login = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "username": "verifier", "password": "strong-v1-password" })),
+    )
+    .await;
+    assert_eq!(second_login.status(), StatusCode::OK);
+    let cookie_secondary = second_login
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    // 1. Wrong current password -> 400 (not 401 so active session isn't logged out)
+    let bad_current = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/auth/change-password",
+        Some(&cookie_primary),
+        Some(json!({
+            "current_password": "wrong-password",
+            "new_password": "new-strong-password-99"
+        })),
+    )
+    .await;
+    assert_eq!(bad_current.status(), StatusCode::BAD_REQUEST);
+
+    // 2. Too-short new password -> 400
+    let short_new = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/auth/change-password",
+        Some(&cookie_primary),
+        Some(json!({
+            "current_password": "strong-v1-password",
+            "new_password": "short"
+        })),
+    )
+    .await;
+    assert_eq!(short_new.status(), StatusCode::BAD_REQUEST);
+
+    // 3. Valid change -> 200, revokes secondary session while keeping primary session active
+    let ok_res = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/auth/change-password",
+        Some(&cookie_primary),
+        Some(json!({
+            "current_password": "strong-v1-password",
+            "new_password": "new-strong-password-99"
+        })),
+    )
+    .await;
+    assert_eq!(ok_res.status(), StatusCode::OK);
+    let ok_json = read_json(ok_res).await;
+    assert_eq!(ok_json["ok"], true);
+    assert_eq!(ok_json["revoked_sessions"], 1);
+
+    let me_primary = req_raw(&app, Method::GET, "/api/v1/auth/me", Some(&cookie_primary), None).await;
+    assert_eq!(me_primary.status(), StatusCode::OK);
+
+    let me_secondary = req_raw(
+        &app,
+        Method::GET,
+        "/api/v1/auth/me",
+        Some(&cookie_secondary),
+        None,
+    )
+    .await;
+    assert_eq!(me_secondary.status(), StatusCode::UNAUTHORIZED);
+
+    // 4. Old password fails login; new password succeeds
+    let old_login = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "username": "verifier", "password": "strong-v1-password" })),
+    )
+    .await;
+    assert_eq!(old_login.status(), StatusCode::UNAUTHORIZED);
+
+    let new_login = req_raw(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "username": "verifier", "password": "new-strong-password-99" })),
+    )
+    .await;
+    assert_eq!(new_login.status(), StatusCode::OK);
 }

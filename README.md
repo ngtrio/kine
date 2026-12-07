@@ -44,7 +44,7 @@ ghcr.io/ngtrio/kine:latest
 
 ### Docker Compose 示例（适用于 Unraid / NAS）
 
-> **同盘硬链接提示**：下载目录与媒体库必须位于**同一文件系统与同一个 Docker 挂载根**下（例如两者同在 `/mnt/user/data` 并统一挂到容器 `/data`），且 Kine 与 Transmission 容器内的路径映射保持字面一致。
+> **同盘硬链接提示**：下载目录与媒体库必须位于**同一文件系统与同一个 Docker 挂载根**下（例如两者同在 `/mnt/user/data` 并统一挂到容器 `/data`）；Kine 与 Transmission 容器内的挂载名无需一致，推种时由 Transmission 保存至其默认目录，Kine 整理时自动按相对路径映射。
 
 ```yaml
 services:

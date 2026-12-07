@@ -31,6 +31,12 @@ pub struct AuthSuccessResponse {
     pub username: String,
 }
 
+#[derive(Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
 pub async fn status(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -133,4 +139,56 @@ pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> AppResult<
 
 pub async fn me(AuthUser(user): AuthUser) -> Json<SessionUser> {
     Json(user)
+}
+
+pub async fn change_password(
+    AuthUser(session_user): AuthUser,
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(req): Json<ChangePasswordRequest>,
+) -> AppResult<Json<serde_json::Value>> {
+    if req.current_password.is_empty() {
+        return Err(AppError::BadRequest("请输入当前密码".to_string()));
+    }
+    if req.new_password.len() < 8 {
+        return Err(AppError::BadRequest("新密码长度不能少于 8 位".to_string()));
+    }
+
+    let admin = state
+        .db
+        .find_admin_by_id(session_user.user_id)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+
+    if !verify_password(&req.current_password, &admin.password_hash)? {
+        return Err(AppError::BadRequest("当前密码不正确".to_string()));
+    }
+
+    let new_hash = hash_password(&req.new_password)?;
+    let keep_token_hash = jar
+        .get(SESSION_COOKIE_NAME)
+        .map(|cookie| hash_token(cookie.value()));
+    let revoked_sessions = state
+        .db
+        .update_admin_password(admin.id, &new_hash, keep_token_hash.as_deref())
+        .await?;
+
+    let _ = state
+        .db
+        .record_event(
+            "info",
+            "system",
+            "管理员密码已修改",
+            &format!(
+                "账号 '{}' 已更新登录密码，并注销其他 {} 个活跃会话",
+                admin.username, revoked_sessions
+            ),
+            None,
+        )
+        .await;
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "revoked_sessions": revoked_sessions
+    })))
 }

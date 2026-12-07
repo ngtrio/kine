@@ -387,6 +387,26 @@ export interface DownloaderTestResult {
   error: string | null;
 }
 
+export type TorrentState =
+  | "stopped"
+  | "checking"
+  | "queued"
+  | "downloading"
+  | "seeding"
+  | "unknown"
+  | string;
+
+export interface DownloadTaskLive {
+  percent_done: number;
+  state: TorrentState;
+  rate_download: number;
+  rate_upload: number;
+  eta_secs: number | null;
+  upload_ratio: number;
+  is_finished: boolean;
+  local_error: string | null;
+}
+
 export interface DownloadTask {
   id: number;
   downloader_id: number;
@@ -411,6 +431,14 @@ export interface DownloadTask {
   error_msg: string | null;
   created_at: string;
   completed_at: string | null;
+  live?: DownloadTaskLive | null;
+}
+
+export interface RetryOrganizeResult {
+  task: DownloadTask;
+  linked: number;
+  manual_pending: number;
+  failed: number;
 }
 
 export interface PushDownloadInput {
@@ -566,6 +594,11 @@ export const api = {
     request<void>("/api/v1/auth/logout", {
       method: "POST",
     }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<{ ok: boolean; revoked_sessions: number }>("/api/v1/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password, new_password }),
+    }),
   dashboard: () => request<DashboardResponse>("/api/v1/dashboard"),
   ackEvent: (id: number) =>
     request<{ ok: boolean }>(`/api/v1/events/${id}/ack`, {
@@ -692,6 +725,18 @@ export const api = {
       { method: "DELETE" },
     );
   },
+  pauseDownload: (id: number) =>
+    request<{ ok: boolean }>(`/api/v1/downloads/${id}/pause`, {
+      method: "POST",
+    }),
+  resumeDownload: (id: number) =>
+    request<{ ok: boolean }>(`/api/v1/downloads/${id}/resume`, {
+      method: "POST",
+    }),
+  retryDownloadOrganize: (id: number) =>
+    request<RetryOrganizeResult>(`/api/v1/downloads/${id}/retry`, {
+      method: "POST",
+    }),
   listTransfers: () => request<MediaTransfer[]>("/api/v1/transfers"),
   listPendingTransfers: () => request<MediaTransfer[]>("/api/v1/transfers/pending"),
   resolveTransfer: (id: number, input: ResolveTransferInput) =>

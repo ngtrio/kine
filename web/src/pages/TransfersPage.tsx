@@ -8,11 +8,16 @@ import {
 } from "@tanstack/react-table";
 import {
   AlertCircle,
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   CheckCircle2,
   Download,
   FolderGit2,
+  Pause,
+  Play,
   RefreshCw,
+  RotateCw,
   Search,
   Trash2,
   Wrench,
@@ -32,6 +37,9 @@ import {
   formatBytes,
   formatDateTime,
   formatEpisodeCode,
+  formatEta,
+  formatRatio,
+  formatSpeed,
   transferStatusMeta,
 } from "../lib/format";
 
@@ -53,6 +61,8 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
   const [deleteTorrent, setDeleteTorrent] = useState<boolean>(false);
   const [deleteData, setDeleteData] = useState<boolean>(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [togglingTaskId, setTogglingTaskId] = useState<number | null>(null);
+  const [retryingTaskId, setRetryingTaskId] = useState<number | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -66,7 +76,18 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
   } = useQuery({
     queryKey: ["downloads"],
     queryFn: api.listDownloads,
-    refetchInterval: 10_000,
+    refetchInterval: (query) => {
+      const rows = query.state.data ?? [];
+      const hasActive = rows.some(
+        (t) =>
+          t.status === "downloading" ||
+          t.status === "queued" ||
+          t.live?.state === "downloading" ||
+          t.live?.state === "checking" ||
+          (t.live?.rate_download ?? 0) > 0,
+      );
+      return hasActive ? 3_000 : 10_000;
+    },
   });
 
   const { data: downloaders = [] } = useQuery({
@@ -159,6 +180,90 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
     },
   });
 
+  const togglePauseMutation = useMutation({
+    mutationFn: async ({ task, pause }: { task: DownloadTask; pause: boolean }) => {
+      setTogglingTaskId(task.id);
+      return pause ? api.pauseDownload(task.id) : api.resumeDownload(task.id);
+    },
+    onSuccess: async (_res, vars) => {
+      setBanner({
+        ok: true,
+        text: vars.pause
+          ? `已暂停下载任务「${vars.task.title}」`
+          : `已恢复下载任务「${vars.task.title}」`,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["downloads"] });
+    },
+    onError: (err) => {
+      setBanner({ ok: false, text: extractErrorMessage(err, "切换种子运行状态失败") });
+    },
+    onSettled: () => setTogglingTaskId(null),
+  });
+
+  const retryOrganizeMutation = useMutation({
+    mutationFn: async (task: DownloadTask) => {
+      setRetryingTaskId(task.id);
+      return api.retryDownloadOrganize(task.id);
+    },
+    onSuccess: async (res, task) => {
+      const ok = res.failed === 0 && res.linked > 0;
+      setBanner({
+        ok: ok || (res.failed === 0 && res.manual_pending > 0),
+        text:
+          res.linked > 0
+            ? `重新整理完成「${task.title}」：成功硬链接 ${res.linked} 个，待人工 ${res.manual_pending} 个，失败 ${res.failed} 个`
+            : res.manual_pending > 0
+              ? `「${task.title}」已转入待人工识别队列（${res.manual_pending} 个文件）`
+              : `重新整理未成功「${task.title}」：${res.task.error_msg ?? "请检查下载目录与日志"}`,
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["downloads"] }),
+        queryClient.invalidateQueries({ queryKey: ["transfers"] }),
+        queryClient.invalidateQueries({ queryKey: ["pending-transfers"] }),
+        queryClient.invalidateQueries({ queryKey: ["subscriptions"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+      ]);
+    },
+    onError: (err) => {
+      setBanner({ ok: false, text: extractErrorMessage(err, "重新整理失败") });
+    },
+    onSettled: () => setRetryingTaskId(null),
+  });
+
+  const liveTotals = useMemo(() => {
+    let totalDown = 0;
+    let totalUp = 0;
+    let activeCount = 0;
+    let seedingCount = 0;
+    let hasLive = false;
+    for (const task of downloads) {
+      const live = task.live;
+      if (!live) continue;
+      hasLive = true;
+      totalDown += live.rate_download;
+      totalUp += live.rate_upload;
+      if (live.state === "downloading" || live.state === "checking" || live.state === "queued") {
+        activeCount += 1;
+      } else if (live.state === "seeding") {
+        seedingCount += 1;
+      }
+    }
+    return { totalDown, totalUp, activeCount, seedingCount, hasLive };
+  }, [downloads]);
+
+  const fastPolling = useMemo(
+    () =>
+      downloads.some(
+        (t) =>
+          t.status === "downloading" ||
+          t.status === "queued" ||
+          t.live?.state === "downloading" ||
+          t.live?.state === "checking" ||
+          (t.live?.rate_download ?? 0) > 0,
+      ),
+    [downloads],
+  );
+
   const openDeleteModal = (task: DownloadTask) => {
     const isActive = task.status === "queued" || task.status === "downloading";
     setDeleteTarget(task);
@@ -219,10 +324,72 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
         },
       }),
       downloadColumnHelper.accessor("status", {
-        header: "状态",
+        header: "状态 / 进度",
         cell: (info) => {
+          const task = info.row.original;
           const meta = downloadStatusMeta(info.getValue());
-          return <Badge className={meta.className}>{meta.label}</Badge>;
+          const live = task.live;
+          const pct = live ? Math.max(0, Math.min(100, live.percent_done * 100)) : null;
+          const barClass = !live
+            ? "bg-kine-line/25"
+            : live.state === "stopped"
+              ? "bg-kine-muted/60"
+              : live.state === "checking"
+                ? "bg-kine-steel animate-pulse"
+                : live.is_finished
+                  ? "bg-kine-sage"
+                  : "bg-kine-accent";
+
+          return (
+            <div className="min-w-[175px] space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge className={meta.className}>{meta.label}</Badge>
+                {live?.state === "stopped" && (
+                  <span className="rounded-[2px] bg-kine-surface-2 px-1.5 py-0.5 font-tech text-[10px] text-kine-muted ring-1 ring-kine-line/14">
+                    已暂停
+                  </span>
+                )}
+                {live?.state === "checking" && (
+                  <span className="rounded-[2px] bg-kine-steel/14 px-1.5 py-0.5 font-tech text-[10px] text-kine-steel-text ring-1 ring-kine-steel/30">
+                    校验中
+                  </span>
+                )}
+                {live?.state === "seeding" && (
+                  <span className="rounded-[2px] bg-kine-sage/12 px-1.5 py-0.5 font-tech text-[10px] text-kine-sage-text ring-1 ring-kine-sage/25">
+                    保种
+                  </span>
+                )}
+              </div>
+
+              {live && pct != null && (
+                <div className="space-y-1">
+                  <div className="h-1.5 w-full overflow-hidden rounded-[1px] bg-kine-line/12">
+                    <div
+                      className={`h-full transition-all duration-500 ${barClass}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-tech text-[10px] tabular-nums text-kine-muted">
+                    <span className={live.is_finished ? "text-kine-sage" : "text-kine-body"}>
+                      {pct >= 99.95 ? "100%" : `${pct.toFixed(1)}%`}
+                    </span>
+                    {!live.is_finished && live.rate_download > 0 && (
+                      <span className="text-kine-accent">↓ {formatSpeed(live.rate_download)}</span>
+                    )}
+                    {!live.is_finished && live.eta_secs != null && live.state !== "stopped" && (
+                      <span>ETA {formatEta(live.eta_secs)}</span>
+                    )}
+                    {live.rate_upload > 0 && (
+                      <span className="text-kine-sage">↑ {formatSpeed(live.rate_upload)}</span>
+                    )}
+                    {live.is_finished && (
+                      <span>分享率 {formatRatio(live.upload_ratio)}</span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
         },
       }),
       downloadColumnHelper.accessor("total_size_bytes", {
@@ -265,20 +432,59 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
         header: "操作",
         cell: (info) => {
           const task = info.row.original;
+          const live = task.live;
+          const isPaused = live?.state === "stopped";
+          const isToggling = togglingTaskId === task.id;
+          const isRetrying = retryingTaskId === task.id;
+          const canRetry =
+            task.status === "failed" ||
+            task.status === "completed" ||
+            task.status === "manual_pending";
+
           return (
-            <button
-              type="button"
-              onClick={() => openDeleteModal(task)}
-              title="删除下载任务"
-              className="rounded border border-kine-line/14 p-1.5 text-kine-muted transition hover:border-kine-crimson hover:text-kine-crimson-text"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-1.5">
+              {live && (
+                <button
+                  type="button"
+                  disabled={isToggling}
+                  onClick={() => {
+                    setBanner(null);
+                    togglePauseMutation.mutate({ task, pause: !isPaused });
+                  }}
+                  title={isPaused ? "恢复下载 / 做种" : "暂停种子"}
+                  className="rounded border border-kine-line/14 p-1.5 text-kine-secondary transition hover:border-kine-accent hover:text-kine-accent-text disabled:opacity-45"
+                >
+                  {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                </button>
+              )}
+              {canRetry && (
+                <button
+                  type="button"
+                  disabled={isRetrying}
+                  onClick={() => {
+                    setBanner(null);
+                    retryOrganizeMutation.mutate(task);
+                  }}
+                  title="重新整理硬链接"
+                  className="rounded border border-kine-line/14 p-1.5 text-kine-secondary transition hover:border-kine-sage hover:text-kine-sage-text disabled:opacity-45"
+                >
+                  <RotateCw className={`h-3.5 w-3.5 ${isRetrying ? "animate-spin" : ""}`} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => openDeleteModal(task)}
+                title="删除下载任务"
+                className="rounded border border-kine-line/14 p-1.5 text-kine-muted transition hover:border-kine-crimson hover:text-kine-crimson-text"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
           );
         },
       }),
     ],
-    [downloaderMap],
+    [downloaderMap, togglingTaskId, retryingTaskId, togglePauseMutation, retryOrganizeMutation],
   );
 
   const downloadTable = useReactTable({
@@ -466,8 +672,12 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
         </div>
 
         <span className="inline-flex items-center gap-1.5 font-tech text-[10px] text-kine-muted">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-kine-sage" />
-          LIVE POLL 10S
+          <span
+            className={`h-1.5 w-1.5 animate-pulse rounded-full ${
+              fastPolling ? "bg-kine-accent" : "bg-kine-sage"
+            }`}
+          />
+          {fastPolling ? "LIVE POLL 3S" : "LIVE POLL 10S"}
         </span>
       </div>
 
@@ -491,6 +701,45 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
       {/* TAB 1: DOWNLOAD TASKS */}
       {activeTab === "downloads" && (
         <div>
+          {!downloadsLoading && liveTotals.hasLive && (
+            <div className="grid grid-cols-2 divide-x divide-y divide-kine-line/10 border-b border-kine-line/10 bg-kine-surface sm:grid-cols-4 sm:divide-y-0">
+              <div className="px-4 py-2.5">
+                <div className="font-tech text-[10px] uppercase tracking-[0.16em] text-kine-muted">
+                  实时下载速率
+                </div>
+                <div className="mt-1 inline-flex items-center gap-1 font-tech text-sm font-semibold tabular-nums text-kine-accent">
+                  <ArrowDown className="h-3.5 w-3.5" />
+                  {formatSpeed(liveTotals.totalDown)}
+                </div>
+              </div>
+              <div className="px-4 py-2.5">
+                <div className="font-tech text-[10px] uppercase tracking-[0.16em] text-kine-muted">
+                  实时上传速率
+                </div>
+                <div className="mt-1 inline-flex items-center gap-1 font-tech text-sm font-semibold tabular-nums text-kine-sage">
+                  <ArrowUp className="h-3.5 w-3.5" />
+                  {formatSpeed(liveTotals.totalUp)}
+                </div>
+              </div>
+              <div className="px-4 py-2.5">
+                <div className="font-tech text-[10px] uppercase tracking-[0.16em] text-kine-muted">
+                  活跃下载 / 校验
+                </div>
+                <div className="mt-1 font-tech text-sm font-semibold tabular-nums text-kine-ink">
+                  {liveTotals.activeCount}
+                </div>
+              </div>
+              <div className="px-4 py-2.5">
+                <div className="font-tech text-[10px] uppercase tracking-[0.16em] text-kine-muted">
+                  在线保种任务
+                </div>
+                <div className="mt-1 font-tech text-sm font-semibold tabular-nums text-kine-ink">
+                  {liveTotals.seedingCount}
+                </div>
+              </div>
+            </div>
+          )}
+
           {downloadsLoading ? (
             <div className="p-10 text-center font-tech text-xs text-kine-muted">
               LOADING TRANSMISSION QUEUE...

@@ -8,6 +8,7 @@ import {
   type ScoringWeights,
 } from "../../api/client";
 import { Badge } from "../Badge";
+import { ConfirmModal } from "../ConfirmModal";
 import { extractErrorMessage } from "../../lib/format";
 
 const DEFAULT_HARD_FILTERS: HardFilters = {
@@ -155,13 +156,19 @@ export function ScoringProfilesSection() {
   const deleteMutation = useMutation({
     mutationFn: (id: number) => api.deleteScoringProfile(id),
     onSuccess: async () => {
+      setConfirmDeleteOpen(false);
       setBanner({ ok: true, text: "已删除选种打分档位" });
       setSelectedId(null);
       await queryClient.invalidateQueries({ queryKey: ["scoring-profiles"] });
       await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
-    onError: (err) => setBanner({ ok: false, text: extractErrorMessage(err, "删除档位失败") }),
+    onError: (err) => {
+      setConfirmDeleteOpen(false);
+      setBanner({ ok: false, text: extractErrorMessage(err, "删除档位失败") });
+    },
   });
+
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const setMapWeight = (
     category: "resolution" | "source" | "hdr" | "audio" | "promo",
@@ -285,11 +292,7 @@ export function ScoringProfilesSection() {
                 <button
                   type="button"
                   disabled={deleteMutation.isPending}
-                  onClick={() => {
-                    if (window.confirm(`确定删除打分档位「${name}」？`)) {
-                      deleteMutation.mutate(selectedId);
-                    }
-                  }}
+                  onClick={() => setConfirmDeleteOpen(true)}
                   className="inline-flex items-center gap-1 rounded border border-kine-line/15 px-3 py-1.5 text-xs text-kine-secondary transition hover:border-kine-crimson hover:text-kine-crimson-text"
                 >
                   <Trash2 className="h-3.5 w-3.5" /> 删除
@@ -631,6 +634,19 @@ export function ScoringProfilesSection() {
           </div>
         </form>
       </div>
+
+      <ConfirmModal
+        open={confirmDeleteOpen && typeof selectedId === "number"}
+        onClose={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => {
+          if (typeof selectedId === "number") deleteMutation.mutate(selectedId);
+        }}
+        title="删除选种打分档位"
+        description={`确定删除打分档位「${name}」？引用该档位的订阅将回退到默认档位。`}
+        confirmLabel="确认删除"
+        pendingLabel="删除中..."
+        pending={deleteMutation.isPending}
+      />
     </div>
   );
 }
