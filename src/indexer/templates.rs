@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +15,8 @@ pub struct SiteTemplate {
     pub search: TemplateSearch,
     #[serde(default)]
     pub categories: TemplateCategories,
-    pub selectors: TemplateSelectors,
+    #[serde(default)]
+    pub selectors: Option<TemplateSelectors>,
     #[serde(default)]
     pub promo: TemplatePromo,
     #[serde(default)]
@@ -55,6 +56,12 @@ pub struct TemplateSearch {
     pub include_dead_value: String,
     #[serde(default = "default_category_prefix")]
     pub category_prefix: String,
+    /// Optional prefix replacement for IMDb ID searches (e.g. `"imdb"` converts `tt1234567` to `imdb1234567`).
+    #[serde(default)]
+    pub imdb_prefix: Option<String>,
+    /// Optional static query parameters always appended to search URLs (e.g. `{ c = "M" }` for TTG).
+    #[serde(default)]
+    pub extra_params: BTreeMap<String, String>,
 }
 
 impl Default for TemplateSearch {
@@ -68,6 +75,8 @@ impl Default for TemplateSearch {
             include_dead_param: default_include_dead_param(),
             include_dead_value: default_include_dead_value(),
             category_prefix: default_category_prefix(),
+            imdb_prefix: None,
+            extra_params: BTreeMap::new(),
         }
     }
 }
@@ -121,6 +130,10 @@ pub struct TemplateSelectors {
     pub leechers: String,
     #[serde(default)]
     pub pubdate: Option<String>,
+    /// When true (e.g. KeepFRDS), swap `title` and `subtitle` if `title` holds the Chinese display name
+    /// and `subtitle` holds the English scene/P2P release name.
+    #[serde(default)]
+    pub swap_cjk_title: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -169,6 +182,24 @@ pub struct TemplateUserStats {
     pub passkey_regex: String,
     #[serde(default = "default_userdetails_path")]
     pub userdetails_path: String,
+    /// Additional site-specific bonus point labels (e.g. `["爆米花"]`, `["茉莉"]`, `["猫粮"]`).
+    #[serde(default)]
+    pub bonus_labels: Vec<String>,
+    /// Optional CSS selectors for sites with icon-only or custom userbars.
+    #[serde(default)]
+    pub uploaded_selector: Option<String>,
+    #[serde(default)]
+    pub downloaded_selector: Option<String>,
+    #[serde(default)]
+    pub ratio_selector: Option<String>,
+    #[serde(default)]
+    pub bonus_selector: Option<String>,
+    #[serde(default)]
+    pub seeding_selector: Option<String>,
+    #[serde(default)]
+    pub seeding_bytes_selector: Option<String>,
+    #[serde(default)]
+    pub hr_selector: Option<String>,
 }
 
 impl Default for TemplateUserStats {
@@ -177,6 +208,14 @@ impl Default for TemplateUserStats {
             usercp_path: default_usercp_path(),
             passkey_regex: default_passkey_regex(),
             userdetails_path: default_userdetails_path(),
+            bonus_labels: Vec::new(),
+            uploaded_selector: None,
+            downloaded_selector: None,
+            ratio_selector: None,
+            bonus_selector: None,
+            seeding_selector: None,
+            seeding_bytes_selector: None,
+            hr_selector: None,
         }
     }
 }
@@ -332,29 +371,86 @@ fn validate_template(template: &SiteTemplate, path: &Path) -> AppResult<()> {
         )));
     }
 
-    let selectors = [
-        ("row", Some(template.selectors.row.as_str())),
-        ("title", Some(template.selectors.title.as_str())),
-        ("subtitle", template.selectors.subtitle.as_deref()),
-        (
-            "details_link",
-            Some(template.selectors.details_link.as_str()),
-        ),
-        (
-            "download_link",
-            template.selectors.download_link.as_deref(),
-        ),
-        ("imdb_link", template.selectors.imdb_link.as_deref()),
-        ("size", Some(template.selectors.size.as_str())),
-        ("seeders", Some(template.selectors.seeders.as_str())),
-        ("leechers", Some(template.selectors.leechers.as_str())),
-        ("pubdate", template.selectors.pubdate.as_deref()),
+    let engine = template.meta.engine.trim().to_ascii_lowercase();
+    match engine.as_str() {
+        "nexusphp" | "mteam" | "piggo" => {}
+        other => {
+            return Err(AppError::BadRequest(format!(
+                "template {} has unsupported meta.engine '{other}'",
+                path.display()
+            )));
+        }
+    }
+
+    let mut selectors: Vec<(&str, Option<&str>)> = vec![
         ("promo.free", template.promo.free.as_deref()),
         ("promo.two_x_free", template.promo.two_x_free.as_deref()),
         ("promo.half", template.promo.half.as_deref()),
         ("promo.two_x", template.promo.two_x.as_deref()),
         ("promo.hr", template.promo.hr.as_deref()),
+        (
+            "user_stats.uploaded_selector",
+            template.user_stats.uploaded_selector.as_deref(),
+        ),
+        (
+            "user_stats.downloaded_selector",
+            template.user_stats.downloaded_selector.as_deref(),
+        ),
+        (
+            "user_stats.ratio_selector",
+            template.user_stats.ratio_selector.as_deref(),
+        ),
+        (
+            "user_stats.bonus_selector",
+            template.user_stats.bonus_selector.as_deref(),
+        ),
+        (
+            "user_stats.seeding_selector",
+            template.user_stats.seeding_selector.as_deref(),
+        ),
+        (
+            "user_stats.seeding_bytes_selector",
+            template.user_stats.seeding_bytes_selector.as_deref(),
+        ),
+        (
+            "user_stats.hr_selector",
+            template.user_stats.hr_selector.as_deref(),
+        ),
     ];
+
+    if engine == "nexusphp" {
+        let Some(ref sel) = template.selectors else {
+            return Err(AppError::BadRequest(format!(
+                "template {} (engine = nexusphp) is missing required [selectors] section",
+                path.display()
+            )));
+        };
+        selectors.extend([
+            ("row", Some(sel.row.as_str())),
+            ("title", Some(sel.title.as_str())),
+            ("subtitle", sel.subtitle.as_deref()),
+            ("details_link", Some(sel.details_link.as_str())),
+            ("download_link", sel.download_link.as_deref()),
+            ("imdb_link", sel.imdb_link.as_deref()),
+            ("size", Some(sel.size.as_str())),
+            ("seeders", Some(sel.seeders.as_str())),
+            ("leechers", Some(sel.leechers.as_str())),
+            ("pubdate", sel.pubdate.as_deref()),
+        ]);
+    } else if let Some(ref sel) = template.selectors {
+        selectors.extend([
+            ("row", Some(sel.row.as_str())),
+            ("title", Some(sel.title.as_str())),
+            ("subtitle", sel.subtitle.as_deref()),
+            ("details_link", Some(sel.details_link.as_str())),
+            ("download_link", sel.download_link.as_deref()),
+            ("imdb_link", sel.imdb_link.as_deref()),
+            ("size", Some(sel.size.as_str())),
+            ("seeders", Some(sel.seeders.as_str())),
+            ("leechers", Some(sel.leechers.as_str())),
+            ("pubdate", sel.pubdate.as_deref()),
+        ]);
+    }
 
     for (field, sel_opt) in selectors {
         if let Some(sel) = sel_opt
@@ -393,27 +489,56 @@ mod tests {
         let custom_dir = tmp.path().join("custom");
 
         let store = TemplateStore::load(builtin_dir, custom_dir).unwrap();
-        assert_eq!(store.len(), 8);
+        assert_eq!(store.len(), 12);
 
         let expected = [
             "audiences",
             "chdbits",
+            "frds",
             "hdchina",
             "hdhome",
             "hdsky",
+            "mteam",
             "ourbits",
+            "piggo",
             "pterclub",
             "springsunday",
+            "ttg",
         ];
         let summaries = store.list_summaries();
         let ids: Vec<&str> = summaries.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, expected);
         assert!(summaries.iter().all(|s| s.source == "builtin"));
-        assert!(summaries.iter().all(|s| s.engine == "nexusphp"));
+        assert!(summaries.iter().all(|s| match s.id.as_str() {
+            "mteam" => s.engine == "mteam",
+            "piggo" => s.engine == "piggo",
+            _ => s.engine == "nexusphp",
+        }));
+
+        let mteam = store.get("mteam").unwrap();
+        assert_eq!(mteam.meta.engine, "mteam");
+        assert_eq!(mteam.meta.default_domain, "https://api.m-team.cc");
+        assert!(mteam.selectors.is_none());
+
+        let piggo = store.get("piggo").unwrap();
+        assert_eq!(piggo.meta.engine, "piggo");
+        assert_eq!(piggo.meta.default_domain, "https://api.piggo.me");
+        assert!(piggo.selectors.is_none());
+
+        let frds = store.get("frds").unwrap();
+        assert_eq!(frds.meta.default_domain, "https://pt.keepfrds.com");
+        assert!(frds.selectors.as_ref().unwrap().swap_cjk_title);
+
+        let ttg = store.get("ttg").unwrap();
+        assert_eq!(ttg.meta.default_domain, "https://totheglory.im");
+        assert_eq!(ttg.search.path, "browse.php");
+        assert_eq!(ttg.search.imdb_prefix.as_deref(), Some("imdb"));
+        assert_eq!(ttg.search.extra_params.get("c").map(String::as_str), Some("M"));
 
         let hdsky = store.get("hdsky").unwrap();
         assert_eq!(hdsky.meta.default_domain, "https://hdsky.me");
         assert_eq!(hdsky.search.imdb_area, "4");
+        assert!(hdsky.selectors.is_some());
     }
 
     #[test]
@@ -442,7 +567,7 @@ leechers = "td:nth-child(7)"
         fs::write(custom_dir.join("hdsky_override.toml"), override_toml).unwrap();
 
         let store = TemplateStore::load(builtin_dir, custom_dir.clone()).unwrap();
-        assert_eq!(store.len(), 8);
+        assert_eq!(store.len(), 12);
 
         let hdsky = store.get("hdsky").unwrap();
         assert_eq!(hdsky.meta.name, "HDSky Mirror");
@@ -474,7 +599,7 @@ leechers = "td:nth-child(7)"
         fs::write(custom_dir.join("mycustompt.toml"), new_site_toml).unwrap();
 
         let count = store.reload().unwrap();
-        assert_eq!(count, 9);
+        assert_eq!(count, 13);
         assert!(store.get("mycustompt").is_some());
     }
 }

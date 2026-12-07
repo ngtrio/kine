@@ -46,6 +46,22 @@ import {
 
 const columnHelper = createColumnHelper<SiteView>();
 
+function isApiTokenEngine(engine: string): boolean {
+  return engine === "mteam" || engine === "piggo";
+}
+
+function engineBadgeLabel(engine: string, templateId?: string | null): string {
+  if (engine === "mteam") return "M-TEAM V2";
+  if (engine === "piggo") return "PIGGO API";
+  return `NEXUSPHP${templateId ? ` · ${templateId}` : ""}`;
+}
+
+function templateEngineShortLabel(engine: string): string {
+  if (engine === "mteam") return "API v2";
+  if (engine === "piggo") return "Lab API";
+  return "NexusPHP";
+}
+
 interface SiteFormState {
   code: string;
   name: string;
@@ -215,7 +231,7 @@ export function SitesPage() {
           code,
           name,
           engine: form.engine,
-          template_id: form.engine === "nexusphp" && form.template_id ? form.template_id : null,
+          template_id: form.template_id ? form.template_id : null,
           domain,
           rss_url: form.rss_url.trim() ? form.rss_url.trim() : null,
           use_proxy: form.use_proxy,
@@ -234,7 +250,7 @@ export function SitesPage() {
         code,
         name,
         engine: form.engine,
-        template_id: form.engine === "nexusphp" ? form.template_id : "",
+        template_id: form.template_id,
         domain,
         rss_url: form.rss_url.trim(),
         use_proxy: form.use_proxy,
@@ -287,7 +303,8 @@ export function SitesPage() {
       code: site.code,
       name: site.name,
       engine: site.engine,
-      template_id: site.template_id ?? "",
+      template_id:
+        site.template_id ?? (isApiTokenEngine(site.engine) ? site.engine : ""),
       domain: site.domain,
       rss_url: site.rss_url ?? "",
       cookie: "",
@@ -322,6 +339,9 @@ export function SitesPage() {
       };
     });
   };
+
+  const hasSelectedTemplateInList =
+    !form.template_id || templates.some((t) => t.id === form.template_id);
 
   const totals = useMemo(() => {
     let uploaded = 0;
@@ -362,14 +382,12 @@ export function SitesPage() {
                 <span>·</span>
                 <Badge
                   className={
-                    site.engine === "mteam"
+                    isApiTokenEngine(site.engine)
                       ? "bg-kine-accent/14 text-kine-accent-text ring-kine-accent/35 font-tech"
                       : "bg-kine-surface-2 text-kine-secondary ring-kine-line/14 font-tech"
                   }
                 >
-                  {site.engine === "mteam"
-                    ? "M-TEAM V2"
-                    : `NEXUSPHP${site.template_id ? ` · ${site.template_id}` : ""}`}
+                  {engineBadgeLabel(site.engine, site.template_id)}
                 </Badge>
               </div>
               <div className="mt-0.5 truncate font-tech text-[10px] text-kine-faint">
@@ -830,7 +848,7 @@ export function SitesPage() {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editingSite ? `编辑站点 · ${editingSite.name}` : "添加 PT 站点"}
-        subtitle="支持 M-Team API v2 与声明式 NexusPHP TOML 模板；所有敏感凭据加密入库"
+        subtitle="选择站点模板后自动匹配底层协议与默认域名；所有敏感凭据加密入库"
         footer={
           <>
             <button
@@ -861,53 +879,36 @@ export function SitesPage() {
             </div>
           )}
 
-          {/* Engine & Template */}
-          <div className="grid gap-3.5 sm:grid-cols-2">
-            <div>
-              <label className="mb-1.5 block text-xs text-kine-secondary">站点引擎</label>
-              <select
-                value={form.engine}
-                onChange={(e) => {
-                  const nextEngine = e.target.value;
-                  setForm((prev) => ({
-                    ...prev,
-                    engine: nextEngine,
-                    template_id: nextEngine === "mteam" ? "" : prev.template_id,
-                    code:
-                      !editingSite && nextEngine === "mteam" && !prev.code ? "mteam" : prev.code,
-                    name:
-                      !editingSite && nextEngine === "mteam" && !prev.name ? "M-Team" : prev.name,
-                    domain:
-                      !editingSite && nextEngine === "mteam" && !prev.domain
-                        ? "https://api.m-team.cc"
-                        : prev.domain,
-                  }));
-                }}
-                className="kine-select w-full py-2 text-sm"
+          {/* Unified Site Template (auto-derives protocol engine) */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label className="block text-xs text-kine-secondary">站点模板</label>
+              <Badge
+                className={
+                  isApiTokenEngine(form.engine)
+                    ? "bg-kine-accent/14 text-kine-accent-text ring-kine-accent/35 font-tech text-[10px]"
+                    : "bg-kine-surface-2 text-kine-secondary ring-kine-line/14 font-tech text-[10px]"
+                }
               >
-                <option value="nexusphp">NexusPHP（TOML 声明式模板）</option>
-                <option value="mteam">M-Team API v2（x-api-key）</option>
-              </select>
+                自动驱动 · {engineBadgeLabel(form.engine)}
+              </Badge>
             </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs text-kine-secondary">
-                TOML 站点模板{form.engine === "mteam" && "（M-Team 无需选择）"}
-              </label>
-              <select
-                disabled={form.engine === "mteam"}
-                value={form.template_id}
-                onChange={(e) => handleTemplateSelect(e.target.value)}
-                className="kine-select w-full py-2 text-sm"
-              >
-                <option value="">-- 选择内置 / 自定义模板 --</option>
-                {templates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} ({t.id}) · {t.source === "custom" ? "自定义覆盖" : "内置"}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <select
+              value={form.template_id}
+              onChange={(e) => handleTemplateSelect(e.target.value)}
+              className="kine-select w-full py-2 text-sm"
+            >
+              <option value="">-- 选择内置 / 自定义站点模板 --</option>
+              {!hasSelectedTemplateInList && (
+                <option value={form.template_id}>{form.template_id}（当前配置）</option>
+              )}
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} ({t.id}) · {templateEngineShortLabel(t.engine)} ·{" "}
+                  {t.source === "custom" ? "自定义覆盖" : "内置"}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Code, Name, Domain, RSS */}
@@ -944,7 +945,9 @@ export function SitesPage() {
             </div>
             <div className="sm:col-span-2">
               <label className="mb-1.5 block text-xs text-kine-secondary">
-                自定义 RSS 订阅地址（可选，留空按模板与 Passkey 自动拼装）
+                {isApiTokenEngine(form.engine)
+                  ? `自定义 RSS 订阅地址（可选，留空自动通过 ${form.engine === "piggo" ? "PigGo" : "M-Team"} API 检索最新资源）`
+                  : "自定义 RSS 订阅地址（可选，留空按模板与 Passkey 自动拼装）"}
               </label>
               <input
                 type="text"
@@ -1016,91 +1019,107 @@ export function SitesPage() {
               站点凭据（AES-256-GCM 静态加密）
             </div>
 
-            <div>
-              <label className="mb-1 flex items-center justify-between text-xs text-kine-secondary">
-                <span>API Key{form.engine === "mteam" ? "（M-Team 必填）" : "（可选）"}</span>
-                {editingSite?.has_api_key && (
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-kine-sage">
-                    <Lock className="h-3 w-3" /> 已存储
-                    <input
-                      type="checkbox"
-                      checked={form.clear_api_key}
-                      onChange={(e) => setForm({ ...form, clear_api_key: e.target.checked })}
-                      className="ml-1 accent-kine-crimson"
-                    />
-                    <span className="text-kine-crimson-text">清空</span>
-                  </label>
-                )}
-              </label>
-              <input
-                type="password"
-                disabled={form.clear_api_key}
-                placeholder={
-                  editingSite?.has_api_key ? "••••••••（留空保持不变）" : "输入站点 x-api-key"
-                }
-                value={form.api_key}
-                onChange={(e) => setForm({ ...form, api_key: e.target.value })}
-                className="kine-input font-tech text-xs"
-              />
-            </div>
+            {(isApiTokenEngine(form.engine) || editingSite?.has_api_key) && (
+              <div>
+                <label className="mb-1 flex items-center justify-between text-xs text-kine-secondary">
+                  <span>
+                    {form.engine === "piggo"
+                      ? "存取令牌 / API Key（PigGo 必填，个人中心 → 存取令牌）"
+                      : form.engine === "mteam"
+                        ? "API Key（M-Team 必填）"
+                        : "API Key（可选）"}
+                  </span>
+                  {editingSite?.has_api_key && (
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-kine-sage">
+                      <Lock className="h-3 w-3" /> 已存储
+                      <input
+                        type="checkbox"
+                        checked={form.clear_api_key}
+                        onChange={(e) => setForm({ ...form, clear_api_key: e.target.checked })}
+                        className="ml-1 accent-kine-crimson"
+                      />
+                      <span className="text-kine-crimson-text">清空</span>
+                    </label>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  disabled={form.clear_api_key}
+                  placeholder={
+                    editingSite?.has_api_key
+                      ? "••••••••（留空保持不变）"
+                      : form.engine === "piggo"
+                        ? "输入 PigGo 32 位存取令牌"
+                        : "输入站点 x-api-key"
+                  }
+                  value={form.api_key}
+                  onChange={(e) => setForm({ ...form, api_key: e.target.value })}
+                  className="kine-input font-tech text-xs"
+                />
+              </div>
+            )}
 
-            <div>
-              <label className="mb-1 flex items-center justify-between text-xs text-kine-secondary">
-                <span>Cookie（NexusPHP 站点，亦可由 CookieCloud 自动同步）</span>
-                {editingSite?.has_cookie && (
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-kine-sage">
-                    <Lock className="h-3 w-3" /> 已存储
-                    <input
-                      type="checkbox"
-                      checked={form.clear_cookie}
-                      onChange={(e) => setForm({ ...form, clear_cookie: e.target.checked })}
-                      className="ml-1 accent-kine-crimson"
-                    />
-                    <span className="text-kine-crimson-text">清空</span>
-                  </label>
-                )}
-              </label>
-              <textarea
-                rows={2}
-                disabled={form.clear_cookie}
-                placeholder={
-                  editingSite?.has_cookie
-                    ? "••••••••（留空保持不变）"
-                    : "c_secure_uid=...; c_secure_pass=..."
-                }
-                value={form.cookie}
-                onChange={(e) => setForm({ ...form, cookie: e.target.value })}
-                className="kine-input font-tech text-xs"
-              />
-            </div>
+            {(!isApiTokenEngine(form.engine) || editingSite?.has_cookie) && (
+              <div>
+                <label className="mb-1 flex items-center justify-between text-xs text-kine-secondary">
+                  <span>Cookie（NexusPHP 站点，亦可由 CookieCloud 自动同步）</span>
+                  {editingSite?.has_cookie && (
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-kine-sage">
+                      <Lock className="h-3 w-3" /> 已存储
+                      <input
+                        type="checkbox"
+                        checked={form.clear_cookie}
+                        onChange={(e) => setForm({ ...form, clear_cookie: e.target.checked })}
+                        className="ml-1 accent-kine-crimson"
+                      />
+                      <span className="text-kine-crimson-text">清空</span>
+                    </label>
+                  )}
+                </label>
+                <textarea
+                  rows={2}
+                  disabled={form.clear_cookie}
+                  placeholder={
+                    editingSite?.has_cookie
+                      ? "••••••••（留空保持不变）"
+                      : "c_secure_uid=...; c_secure_pass=..."
+                  }
+                  value={form.cookie}
+                  onChange={(e) => setForm({ ...form, cookie: e.target.value })}
+                  className="kine-input font-tech text-xs"
+                />
+              </div>
+            )}
 
-            <div>
-              <label className="mb-1 flex items-center justify-between text-xs text-kine-secondary">
-                <span>Passkey（NexusPHP RSS / 下载，CookieCloud 同步时可自动提取）</span>
-                {editingSite?.has_passkey && (
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-kine-sage">
-                    <Lock className="h-3 w-3" /> 已存储
-                    <input
-                      type="checkbox"
-                      checked={form.clear_passkey}
-                      onChange={(e) => setForm({ ...form, clear_passkey: e.target.checked })}
-                      className="ml-1 accent-kine-crimson"
-                    />
-                    <span className="text-kine-crimson-text">清空</span>
-                  </label>
-                )}
-              </label>
-              <input
-                type="password"
-                disabled={form.clear_passkey}
-                placeholder={
-                  editingSite?.has_passkey ? "••••••••（留空保持不变）" : "32 位 Passkey（可选）"
-                }
-                value={form.passkey}
-                onChange={(e) => setForm({ ...form, passkey: e.target.value })}
-                className="kine-input font-tech text-xs"
-              />
-            </div>
+            {(!isApiTokenEngine(form.engine) || editingSite?.has_passkey) && (
+              <div>
+                <label className="mb-1 flex items-center justify-between text-xs text-kine-secondary">
+                  <span>Passkey（NexusPHP RSS / 下载，CookieCloud 同步时可自动提取）</span>
+                  {editingSite?.has_passkey && (
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-kine-sage">
+                      <Lock className="h-3 w-3" /> 已存储
+                      <input
+                        type="checkbox"
+                        checked={form.clear_passkey}
+                        onChange={(e) => setForm({ ...form, clear_passkey: e.target.checked })}
+                        className="ml-1 accent-kine-crimson"
+                      />
+                      <span className="text-kine-crimson-text">清空</span>
+                    </label>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  disabled={form.clear_passkey}
+                  placeholder={
+                    editingSite?.has_passkey ? "••••••••（留空保持不变）" : "32 位 Passkey（可选）"
+                  }
+                  value={form.passkey}
+                  onChange={(e) => setForm({ ...form, passkey: e.target.value })}
+                  className="kine-input font-tech text-xs"
+                />
+              </div>
+            )}
           </div>
         </div>
       </Modal>

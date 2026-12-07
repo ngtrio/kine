@@ -95,7 +95,7 @@ export interface SiteView {
   id: number;
   code: string;
   name: string;
-  engine: "mteam" | "nexusphp" | string;
+  engine: "mteam" | "piggo" | "nexusphp" | string;
   template_id: string | null;
   domain: string;
   rss_url: string | null;
@@ -116,7 +116,7 @@ export interface SiteView {
 export interface CreateSiteInput {
   code: string;
   name: string;
-  engine: "mteam" | "nexusphp" | string;
+  engine?: "mteam" | "piggo" | "nexusphp" | string;
   template_id?: string | null;
   domain: string;
   rss_url?: string | null;
@@ -133,7 +133,7 @@ export interface CreateSiteInput {
 export interface UpdateSitePatch {
   code?: string;
   name?: string;
-  engine?: "mteam" | "nexusphp" | string;
+  engine?: "mteam" | "piggo" | "nexusphp" | string;
   template_id?: string | null;
   domain?: string;
   rss_url?: string | null;

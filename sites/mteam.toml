@@ -1,0 +1,5 @@
+[meta]
+id = "mteam"
+name = "M-Team"
+engine = "mteam"
+default_domain = "https://api.m-team.cc"

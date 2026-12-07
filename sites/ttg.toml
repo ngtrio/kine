@@ -1,0 +1,52 @@
+[meta]
+id = "ttg"
+name = "ToTheGlory (TTG)"
+engine = "nexusphp"
+default_domain = "https://totheglory.im"
+
+[search]
+path = "browse.php"
+keyword_param = "search_field"
+area_param = ""
+imdb_area = ""
+title_area = ""
+include_dead_param = ""
+include_dead_value = ""
+category_prefix = ""
+imdb_prefix = "imdb"
+
+[search.extra_params]
+c = "M"
+
+[categories]
+movie = []
+tv = []
+
+[selectors]
+row = "table#torrent_table > tbody > tr[id]"
+title = "div.name_left > a > b"
+subtitle = "div.name_left > a > b"
+details_link = "div.name_left > a"
+download_link = "a.dl_a"
+imdb_link = "span.imdb_rate > a, a[href*='imdb.com/title/tt']"
+size = "td:nth-child(7)"
+seeders = "td:nth-child(9)"
+leechers = "td:nth-child(9)"
+pubdate = "td:nth-child(5)"
+
+[promo]
+free = "img[alt='free'], img.ico_free"
+two_x_free = "img[alt='2x free'], img[alt='2xfree'], img[alt='2XFree']"
+half = "img[alt='50%'], img[alt='30%'], img.ico_half"
+two_x = "img[alt='200%'], img.ico_2up"
+hr = "img[title='Hit and Run'], img[alt='Hit and Run'], img[src*='hit_run']"
+
+[rss]
+path = "putrss.php"
+default_query = "ssl=yes"
+
+[user_stats]
+usercp_path = "my.php"
+passkey_regex = "(?is)passkey(?:<[^>]+>|[^a-f0-9]){0,40}([a-f0-9]{32})\\b"
+userdetails_path = "userdetails.php"
+bonus_labels = ["积分", "積分"]

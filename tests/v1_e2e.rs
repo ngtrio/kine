@@ -664,7 +664,31 @@ async fn v1_m2_m3_sites_cookiecloud_rss_tmdb_and_scored_search() {
     let tpl_res = req_raw(&app, Method::GET, "/api/v1/sites/templates", Some(&cookie), None).await;
     assert_eq!(tpl_res.status(), StatusCode::OK);
     let tpls = read_json(tpl_res).await;
-    assert_eq!(tpls.as_array().unwrap().len(), 8);
+    assert_eq!(tpls.as_array().unwrap().len(), 12);
+    assert!(
+        tpls.as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == "mteam" && t["engine"] == "mteam")
+    );
+    assert!(
+        tpls.as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == "piggo" && t["engine"] == "piggo")
+    );
+    assert!(
+        tpls.as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == "frds" && t["engine"] == "nexusphp")
+    );
+    assert!(
+        tpls.as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == "ttg" && t["engine"] == "nexusphp")
+    );
 
     std::fs::create_dir_all(&custom_sites_dir).unwrap();
     std::fs::write(
@@ -695,9 +719,9 @@ leechers = "td:nth-child(7)"
     )
     .await;
     assert_eq!(reload_res.status(), StatusCode::OK);
-    assert_eq!(read_json(reload_res).await["loaded"], 9);
+    assert_eq!(read_json(reload_res).await["loaded"], 13);
 
-    // 2. Create M-Team & NexusPHP sites (NexusPHP starts without cookie or passkey!)
+    // 2. Create M-Team (engine auto-derived from template_id) & NexusPHP sites
     let mt_res = req_raw(
         &app,
         Method::POST,
@@ -706,7 +730,7 @@ leechers = "td:nth-child(7)"
         Some(json!({
             "code": "mteam",
             "name": "M-Team",
-            "engine": "mteam",
+            "template_id": "mteam",
             "domain": mteam_url,
             "api_key": "mteam-e2e-key",
             "rate_limit_ms": 500,
@@ -716,7 +740,10 @@ leechers = "td:nth-child(7)"
     )
     .await;
     assert_eq!(mt_res.status(), StatusCode::CREATED);
-    let mt_id = read_json(mt_res).await["id"].as_i64().unwrap();
+    let mt_json = read_json(mt_res).await;
+    assert_eq!(mt_json["engine"], "mteam");
+    assert_eq!(mt_json["template_id"], "mteam");
+    let mt_id = mt_json["id"].as_i64().unwrap();
 
     // Note: NexusPHP uses localhost IP (`127.0.0.1`), which contains dots and matches CookieCloud domain `127.0.0.1`!
     let np_res = req_raw(

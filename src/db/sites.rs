@@ -136,6 +136,7 @@ pub struct SiteView {
 pub struct CreateSiteInput {
     pub code: String,
     pub name: String,
+    #[serde(default)]
     pub engine: String,
     #[serde(default)]
     pub template_id: Option<String>,

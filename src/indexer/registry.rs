@@ -5,6 +5,7 @@ use crate::error::{AppError, AppResult};
 use crate::http::HttpClients;
 use crate::indexer::mteam::MTeamEngine;
 use crate::indexer::nexusphp::NexusPhpEngine;
+use crate::indexer::piggo::PiggoEngine;
 use crate::indexer::rate_limit::SiteRateLimiter;
 use crate::indexer::templates::TemplateStore;
 
@@ -42,6 +43,11 @@ pub fn build_indexer(
             http_clients,
             rate_limiter,
         ))),
+        "piggo" => Ok(Arc::new(PiggoEngine::new(
+            site.clone(),
+            http_clients,
+            rate_limiter,
+        ))),
         "nexusphp" => {
             let tpl_id = site
                 .template_id
@@ -54,6 +60,13 @@ pub fn build_indexer(
                     "未找到 NexusPHP 站点模板 '{tpl_id}'，请检查 sites/*.toml 或执行热重载"
                 ))
             })?;
+            if !template.meta.engine.eq_ignore_ascii_case("nexusphp") || template.selectors.is_none()
+            {
+                return Err(AppError::BadRequest(format!(
+                    "站点模板 '{tpl_id}' 属于 '{}' 引擎，不能用于 NexusPHP 站点",
+                    template.meta.engine
+                )));
+            }
             Ok(Arc::new(NexusPhpEngine::new(
                 site.clone(),
                 template,
@@ -83,6 +96,12 @@ pub fn build_nexusphp_engine(
     let template = templates.get(tpl_id).ok_or_else(|| {
         AppError::BadRequest(format!("未找到 NexusPHP 站点模板 '{tpl_id}'"))
     })?;
+    if !template.meta.engine.eq_ignore_ascii_case("nexusphp") || template.selectors.is_none() {
+        return Err(AppError::BadRequest(format!(
+            "站点模板 '{tpl_id}' 属于 '{}' 引擎，不能用于 NexusPHP 站点",
+            template.meta.engine
+        )));
+    }
     Ok(NexusPhpEngine::new(
         site.clone(),
         template,
@@ -133,6 +152,15 @@ mod tests {
         .unwrap();
         assert_eq!(mteam.site_code(), "mteam");
 
+        let piggo = build_indexer(
+            &test_site("piggo", "piggo", Some("piggo")),
+            http.clone(),
+            rl.clone(),
+            &store,
+        )
+        .unwrap();
+        assert_eq!(piggo.site_code(), "piggo");
+
         let hdsky = build_indexer(
             &test_site("nexusphp", "hdsky", Some("hdsky")),
             http.clone(),
@@ -145,6 +173,15 @@ mod tests {
         assert!(
             build_indexer(
                 &test_site("nexusphp", "unknown", Some("nonexistent")),
+                http.clone(),
+                rl.clone(),
+                &store,
+            )
+            .is_err()
+        );
+        assert!(
+            build_indexer(
+                &test_site("nexusphp", "mteam", Some("mteam")),
                 http.clone(),
                 rl.clone(),
                 &store,

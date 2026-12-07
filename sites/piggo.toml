@@ -1,0 +1,5 @@
+[meta]
+id = "piggo"
+name = "PigGo (猪猪)"
+engine = "piggo"
+default_domain = "https://api.piggo.me"

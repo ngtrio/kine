@@ -45,3 +45,4 @@ default_query = "rows=50&islink=1"
 usercp_path = "usercp.php"
 passkey_regex = "passkey=([a-fA-F0-9]{32})"
 userdetails_path = "userdetails.php"
+bonus_labels = ["茉莉"]

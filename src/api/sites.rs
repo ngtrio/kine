@@ -15,7 +15,7 @@ use crate::error::{AppError, AppResult};
 use crate::indexer::cookiecloud::CookieCloudSyncResult;
 use crate::indexer::nexusphp::normalize_base_url;
 use crate::indexer::registry::build_indexer;
-use crate::indexer::templates::TemplateSummary;
+use crate::indexer::templates::{TemplateStore, TemplateSummary};
 
 #[derive(Debug, Deserialize)]
 pub struct SiteStatsQuery {
@@ -89,7 +89,7 @@ async fn create_site(
     State(state): State<AppState>,
     Json(mut input): Json<CreateSiteInput>,
 ) -> AppResult<(StatusCode, Json<SiteView>)> {
-    validate_create_input(&mut input)?;
+    validate_create_input(&mut input, &state.templates)?;
     let created = state.db.create_site(&input, &state.cipher).await?;
     let _ = state
         .db
@@ -110,7 +110,7 @@ async fn update_site(
     Path(id): Path<i64>,
     Json(mut patch): Json<UpdateSitePatch>,
 ) -> AppResult<Json<SiteView>> {
-    validate_update_patch(&mut patch)?;
+    validate_update_patch(&mut patch, &state.templates)?;
     let Some(updated) = state.db.update_site(id, &patch, &state.cipher).await? else {
         return Err(AppError::NotFound(format!("site {id} not found")));
     };
@@ -304,10 +304,16 @@ async fn trigger_cookiecloud_sync(
     Ok(Json(result))
 }
 
-fn validate_create_input(input: &mut CreateSiteInput) -> AppResult<()> {
+fn validate_create_input(input: &mut CreateSiteInput, templates: &TemplateStore) -> AppResult<()> {
     input.code = input.code.trim().to_ascii_lowercase();
     input.name = input.name.trim().to_string();
     input.engine = input.engine.trim().to_ascii_lowercase();
+    input.template_id = input
+        .template_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
     input.domain = normalize_domain_string(&input.domain)?;
 
     if input.code.is_empty()
@@ -323,22 +329,45 @@ fn validate_create_input(input: &mut CreateSiteInput) -> AppResult<()> {
     if input.name.is_empty() {
         return Err(AppError::BadRequest("站点名称不能为空".to_string()));
     }
+
+    // Derive engine automatically from template_id (or matching template by site code) when omitted.
+    let matched_tpl = input
+        .template_id
+        .as_deref()
+        .and_then(|tid| templates.get(tid))
+        .or_else(|| {
+            if input.engine.is_empty() {
+                templates.get(&input.code)
+            } else {
+                None
+            }
+        });
+    if let Some(tpl) = matched_tpl {
+        let tpl_engine = tpl.meta.engine.trim().to_ascii_lowercase();
+        if input.engine.is_empty() {
+            input.engine = tpl_engine;
+        } else if input.engine != tpl_engine {
+            return Err(AppError::BadRequest(format!(
+                "站点模板 '{}' 对应的引擎为 '{}'，与提交的 '{}' 不一致",
+                tpl.meta.id, tpl_engine, input.engine
+            )));
+        }
+        if input.template_id.is_none() {
+            input.template_id = Some(tpl.meta.id);
+        }
+    } else if input.engine.is_empty() {
+        input.engine = "nexusphp".to_string();
+    }
+
     validate_engine(&input.engine)?;
-    if input.engine == "nexusphp"
-        && input
-            .template_id
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or("")
-            .is_empty()
-    {
+    if input.engine == "nexusphp" && input.template_id.is_none() {
         input.template_id = Some(input.code.clone());
     }
     input.rate_limit_ms = input.rate_limit_ms.max(500);
     Ok(())
 }
 
-fn validate_update_patch(patch: &mut UpdateSitePatch) -> AppResult<()> {
+fn validate_update_patch(patch: &mut UpdateSitePatch, templates: &TemplateStore) -> AppResult<()> {
     if let Some(ref mut code) = patch.code {
         *code = code.trim().to_ascii_lowercase();
         if code.is_empty()
@@ -357,6 +386,26 @@ fn validate_update_patch(patch: &mut UpdateSitePatch) -> AppResult<()> {
             return Err(AppError::BadRequest("站点名称不能为空".to_string()));
         }
     }
+    if let Some(ref mut tid) = patch.template_id {
+        *tid = tid.trim().to_string();
+        if !tid.is_empty()
+            && let Some(tpl) = templates.get(tid)
+        {
+            let tpl_engine = tpl.meta.engine.trim().to_ascii_lowercase();
+            match patch.engine.as_deref().map(str::trim) {
+                None | Some("") => {
+                    patch.engine = Some(tpl_engine);
+                }
+                Some(eng) if !eng.eq_ignore_ascii_case(&tpl_engine) => {
+                    return Err(AppError::BadRequest(format!(
+                        "站点模板 '{}' 对应的引擎为 '{}'，与提交的 '{}' 不一致",
+                        tpl.meta.id, tpl_engine, eng
+                    )));
+                }
+                _ => {}
+            }
+        }
+    }
     if let Some(ref mut engine) = patch.engine {
         *engine = engine.trim().to_ascii_lowercase();
         validate_engine(engine)?;
@@ -372,9 +421,9 @@ fn validate_update_patch(patch: &mut UpdateSitePatch) -> AppResult<()> {
 
 fn validate_engine(engine: &str) -> AppResult<()> {
     match engine {
-        "mteam" | "nexusphp" => Ok(()),
+        "mteam" | "piggo" | "nexusphp" => Ok(()),
         other => Err(AppError::BadRequest(format!(
-            "不支持的站点引擎 '{other}'（V1 支持 mteam 或 nexusphp）"
+            "不支持的站点引擎 '{other}'（支持 mteam / piggo / nexusphp）"
         ))),
     }
 }
