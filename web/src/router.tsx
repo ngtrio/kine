@@ -5,6 +5,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  redirect,
   useNavigate,
 } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,7 +20,6 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { DiscoverPage, type DiscoverTab } from "./pages/DiscoverPage";
 import { SettingsPage, type SettingsTab } from "./pages/SettingsPage";
 import { SitesPage } from "./pages/SitesPage";
-import { SubscriptionsPage } from "./pages/SubscriptionsPage";
 import { TransfersPage, type TransfersTab } from "./pages/TransfersPage";
 
 function AppShell() {
@@ -121,11 +121,10 @@ function AppShell() {
 
   const navItems = [
     { to: "/" as const, idx: "01", label: "总览" },
-    { to: "/discover" as const, idx: "02", label: "选种" },
-    { to: "/subscriptions" as const, idx: "03", label: "追更" },
-    { to: "/transfers" as const, idx: "04", label: "整理" },
-    { to: "/sites" as const, idx: "05", label: "站点" },
-    { to: "/settings" as const, idx: "06", label: "设置" },
+    { to: "/discover" as const, idx: "02", label: "选片" },
+    { to: "/transfers" as const, idx: "03", label: "入库" },
+    { to: "/sites" as const, idx: "04", label: "站点" },
+    { to: "/settings" as const, idx: "05", label: "设置" },
   ];
 
   const manualPending = dash?.counts.manual_pending ?? 0;
@@ -291,7 +290,7 @@ function AppShell() {
             </span>
             <Link
               to="/discover"
-              title="前往发现与选种"
+              title="前往选片与追新片单"
               className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-tech text-[10px] text-kine-muted transition hover:bg-kine-surface-active hover:text-kine-accent-text"
             >
               <Plus className="h-3 w-3" />
@@ -302,12 +301,12 @@ function AppShell() {
           <div className="flex-1 divide-y divide-kine-line/10 overflow-y-auto">
             {dockSubs.length === 0 ? (
               <div className="space-y-3 p-5 text-center">
-                <div className="font-editorial text-sm text-kine-ink">暂无在追片单</div>
+                <div className="font-editorial text-sm text-kine-ink">暂无追新片单</div>
                 <p className="text-[11px] leading-relaxed text-kine-muted">
-                  按 ⌘K 或前往选种页搜索电影与连载剧集，订阅后将常驻在此片单轨。
+                  按 ⌘K 或前往选片页搜索电影与连载剧集，开启追新订阅后将常驻在此片单轨。
                 </p>
                 <Link to="/discover" className="kine-btn-primary w-full py-1.5 text-[11px]">
-                  去发现首部影片
+                  去选片
                 </Link>
               </div>
             ) : (
@@ -514,7 +513,9 @@ const discoverRoute = createRoute({
 const subscriptionsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/subscriptions",
-  component: SubscriptionsPage,
+  beforeLoad: () => {
+    throw redirect({ to: "/discover" });
+  },
 });
 
 const transfersRoute = createRoute({

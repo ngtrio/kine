@@ -590,10 +590,10 @@ export function TransfersPage({ initialTab = "downloads" }: TransfersPageProps) 
       <div className="flex flex-wrap items-center justify-between gap-3 bg-kine-surface px-5 py-4">
         <div>
           <div className="font-tech text-[10px] uppercase tracking-[0.22em] text-kine-accent">
-            04 // TRANSMISSION &amp; HARDLINK PATCHBAY
+            03 // TRANSMISSION &amp; HARDLINK INGEST
           </div>
           <h2 className="mt-0.5 font-editorial text-xl text-kine-ink">
-            Transmission 下载与硬链接整理
+            下载队列与媒体入库
           </h2>
         </div>
 

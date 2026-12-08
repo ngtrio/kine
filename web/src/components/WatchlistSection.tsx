@@ -1,9 +1,7 @@
 import { useMemo, useState } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   BookmarkMinus,
-  Compass,
   Pause,
   Play,
   Radio,
@@ -17,9 +15,9 @@ import {
   type SubscriptionSyncResult,
   type SubscriptionWithEpisodes,
 } from "../api/client";
-import { Badge } from "../components/Badge";
-import { ConfirmModal } from "../components/ConfirmModal";
-import { MediaPoster } from "../components/MediaPoster";
+import { Badge } from "./Badge";
+import { ConfirmModal } from "./ConfirmModal";
+import { MediaPoster } from "./MediaPoster";
 import {
   episodeStatusMeta,
   extractErrorMessage,
@@ -29,9 +27,57 @@ import {
 
 type StatusFilter = "all" | "active" | "paused" | "completed";
 
-export function SubscriptionsPage() {
+export interface WatchlistSectionProps {
+  subscriptions: SubscriptionWithEpisodes[];
+  isLoading: boolean;
+  error: unknown;
+  profiles: { id: number; name: string }[];
+  onOpenDetail: (sub: SubscriptionWithEpisodes, seasonNum?: number) => void;
+}
+
+export function summarizeEpisodes(episodes: SubscriptionEpisode[]) {
+  const stats = {
+    total: episodes.length,
+    in_emby: 0,
+    organized: 0,
+    downloading: 0,
+    missing: 0,
+  };
+  for (const ep of episodes) {
+    if (ep.status === "in_emby") stats.in_emby += 1;
+    else if (ep.status === "organized") stats.organized += 1;
+    else if (ep.status === "downloading") stats.downloading += 1;
+    else stats.missing += 1;
+  }
+  const done = stats.in_emby + stats.organized;
+  const pct = stats.total > 0 ? Math.round((done / stats.total) * 100) : 0;
+  return { ...stats, done, pct };
+}
+
+export function groupEpisodesBySeason(episodes: SubscriptionEpisode[]) {
+  const map = new Map<number, SubscriptionEpisode[]>();
+  for (const ep of episodes) {
+    const list = map.get(ep.season);
+    if (list) list.push(ep);
+    else map.set(ep.season, [ep]);
+  }
+  return Array.from(map.entries())
+    .sort(([a], [b]) => a - b)
+    .map(([season, list]) => ({
+      season,
+      episodes: list,
+      summary: summarizeEpisodes(list),
+    }));
+}
+
+export function WatchlistSection({
+  subscriptions,
+  isLoading,
+  error,
+  profiles,
+  onOpenDetail,
+}: WatchlistSectionProps) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [syncingId, setSyncingId] = useState<number | null>(null);
   const [syncFeedback, setSyncFeedback] = useState<
@@ -39,17 +85,6 @@ export function SubscriptionsPage() {
   >({});
   const [banner, setBanner] = useState<{ ok: boolean; text: string } | null>(null);
   const [deletingSub, setDeletingSub] = useState<SubscriptionWithEpisodes | null>(null);
-
-  const { data: subscriptions = [], isLoading, error } = useQuery({
-    queryKey: ["subscriptions"],
-    queryFn: api.listSubscriptions,
-    refetchInterval: 30_000,
-  });
-
-  const { data: profiles = [] } = useQuery({
-    queryKey: ["scoring-profiles"],
-    queryFn: api.listScoringProfiles,
-  });
 
   const syncMutation = useMutation({
     mutationFn: async (id: number) => {
@@ -102,7 +137,7 @@ export function SubscriptionsPage() {
     mutationFn: (id: number) => api.deleteSubscription(id),
     onSuccess: async () => {
       setDeletingSub(null);
-      setBanner({ ok: true, text: "已取消订阅" });
+      setBanner({ ok: true, text: "已取消追新订阅" });
       await queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
       await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
@@ -128,37 +163,23 @@ export function SubscriptionsPage() {
   }, [subscriptions, filter]);
 
   const tabs: { key: StatusFilter; label: string; count: number }[] = [
-    { key: "all", label: "全部订阅", count: counts.all },
-    { key: "active", label: "追更中", count: counts.active },
+    { key: "all", label: "全部片单", count: counts.all },
+    { key: "active", label: "追新中", count: counts.active },
     { key: "paused", label: "已暂停", count: counts.paused },
     { key: "completed", label: "已完成", count: counts.completed },
   ];
 
   return (
     <div className="divide-y divide-kine-line/10">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-kine-surface px-5 py-4">
-        <div>
-          <div className="font-tech text-[10px] uppercase tracking-[0.22em] text-kine-accent">
-            03 // SUBSCRIPTION &amp; EPISODE MATRIX
-          </div>
-          <h2 className="mt-0.5 font-editorial text-xl text-kine-ink">电影与剧集订阅追踪</h2>
-        </div>
-        <Link to="/discover" className="kine-btn-primary py-2">
-          <Compass className="h-3.5 w-3.5" />
-          前往发现页添加订阅
-        </Link>
-      </div>
-
-      {/* Filter Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-kine-dock px-5 py-2.5">
+      {/* Sub-header & Status Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-kine-surface px-5 py-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {tabs.map((t) => (
             <button
               key={t.key}
               type="button"
               onClick={() => setFilter(t.key)}
-              className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded px-3 py-1 text-xs font-medium transition ${
                 filter === t.key
                   ? "bg-kine-accent/14 text-kine-accent-text ring-1 ring-kine-accent/35"
                   : "text-kine-muted hover:bg-kine-surface-active hover:text-kine-body"
@@ -172,18 +193,23 @@ export function SubscriptionsPage() {
           ))}
         </div>
 
-        <div className="hidden items-center gap-3 font-tech text-[10px] text-kine-muted sm:flex">
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-[1px] bg-kine-sage" /> EMBY 已有
+        <div className="flex flex-wrap items-center gap-3 font-tech text-[10px] text-kine-muted">
+          <span className="hidden text-kine-faint lg:inline">
+            追新仅盯订阅后新发 RSS · 历史资源点「选种」手动挑
           </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-[1px] border border-kine-sage/50 bg-kine-sage/20" /> 已硬链
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-[1px] bg-kine-accent" /> 下载中
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-[1px] border border-dashed border-kine-line/25" /> 缺失
+          <span className="hidden items-center gap-3 sm:inline-flex">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-[1px] bg-kine-sage" /> EMBY 已有
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-[1px] border border-kine-sage/50 bg-kine-sage/20" /> 已硬链
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-[1px] bg-kine-accent" /> 下载中
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-[1px] border border-dashed border-kine-line/25" /> 缺失
+            </span>
           </span>
         </div>
       </div>
@@ -207,48 +233,32 @@ export function SubscriptionsPage() {
 
       {isLoading ? (
         <div className="p-10 font-tech text-xs tracking-wider text-kine-muted">
-          LOADING SUBSCRIPTIONS...
+          LOADING WATCHLIST...
         </div>
       ) : error ? (
         <div className="m-5 rounded border border-kine-crimson/40 bg-kine-crimson/12 p-4 text-xs text-kine-crimson-text">
-          加载订阅失败：{extractErrorMessage(error)}
+          加载追新片单失败：{extractErrorMessage(error)}
         </div>
       ) : filtered.length === 0 ? (
         <div className="m-5 border border-kine-line/10 bg-kine-surface px-6 py-16 text-center">
-          <Radio className="mx-auto h-8 w-8 text-kine-accent/60" />
+          <Radio className="mx-auto h-8 w-8 text-kine-accent/65" />
           <p className="mt-3 font-editorial text-lg text-kine-ink">
-            {filter === "all" ? "暂无订阅记录" : "当前筛选条件下暂无订阅"}
+            {filter === "all" ? "上方搜片选种，或将连载剧集加入追新片单" : "当前筛选条件下暂无片单"}
           </p>
           <p className="mt-1.5 text-xs text-kine-muted">
-            在「发现与选种」页搜索 TMDB 电影或连载剧集，一键加入自动追更
+            选片支持跨站 IMDb 精准打分手动推种；开启追新订阅后仅自动抓取之后新上 RSS 的资源，不倒查老种
           </p>
-          <Link to="/discover" className="kine-btn-primary mt-5 inline-flex py-2">
-            <Compass className="h-3.5 w-3.5" /> 去发现影片
-          </Link>
         </div>
       ) : (
         <div className="divide-y divide-kine-line/10">
           {filtered.map((sub) => (
-            <SubscriptionRow
+            <WatchlistRow
               key={sub.id}
               sub={sub}
               profiles={profiles}
               syncing={syncingId === sub.id}
               feedback={syncFeedback[sub.id]}
-              onInspect={(seasonNum) => {
-                const mt: MediaType = sub.media_type === "tv" ? "tv" : "movie";
-                const resolvedSeason =
-                  seasonNum !== undefined ? seasonNum : (sub.season_number ?? 0);
-                void navigate({
-                  to: "/discover",
-                  search: {
-                    tab: "tmdb",
-                    tmdbId: sub.tmdb_id,
-                    mediaType: mt,
-                    ...(mt === "tv" ? { season: resolvedSeason } : {}),
-                  },
-                });
-              }}
+              onInspect={(seasonNum) => onOpenDetail(sub, seasonNum)}
               onSync={() => syncMutation.mutate(sub.id)}
               onTogglePause={() =>
                 updateMutation.mutate({
@@ -280,11 +290,11 @@ export function SubscriptionsPage() {
         onConfirm={() => {
           if (deletingSub) deleteMutation.mutate(deletingSub.id);
         }}
-        title="取消追更订阅"
+        title="取消追新订阅"
         description={
           deletingSub
             ? `确定取消订阅「${deletingSub.title}${
-                deletingSub.media_type === "tv"
+                (deletingSub.media_type as MediaType) === "tv"
                   ? deletingSub.season_number != null
                     ? ` · S${String(deletingSub.season_number).padStart(2, "0")}`
                     : " · 全季"
@@ -300,7 +310,7 @@ export function SubscriptionsPage() {
   );
 }
 
-interface SubscriptionRowProps {
+interface WatchlistRowProps {
   sub: SubscriptionWithEpisodes;
   profiles: { id: number; name: string }[];
   syncing: boolean;
@@ -313,26 +323,7 @@ interface SubscriptionRowProps {
   onDelete: () => void;
 }
 
-function summarizeEpisodes(episodes: SubscriptionEpisode[]) {
-  const stats = {
-    total: episodes.length,
-    in_emby: 0,
-    organized: 0,
-    downloading: 0,
-    missing: 0,
-  };
-  for (const ep of episodes) {
-    if (ep.status === "in_emby") stats.in_emby += 1;
-    else if (ep.status === "organized") stats.organized += 1;
-    else if (ep.status === "downloading") stats.downloading += 1;
-    else stats.missing += 1;
-  }
-  const done = stats.in_emby + stats.organized;
-  const pct = stats.total > 0 ? Math.round((done / stats.total) * 100) : 0;
-  return { ...stats, done, pct };
-}
-
-function SubscriptionRow({
+function WatchlistRow({
   sub,
   profiles,
   syncing,
@@ -343,26 +334,10 @@ function SubscriptionRow({
   onChangeProfile,
   onChangeSeason,
   onDelete,
-}: SubscriptionRowProps) {
+}: WatchlistRowProps) {
   const statusInfo = subscriptionStatusMeta(sub.status);
-
   const epSummary = useMemo(() => summarizeEpisodes(sub.episodes), [sub.episodes]);
-
-  const seasonGroups = useMemo(() => {
-    const map = new Map<number, SubscriptionEpisode[]>();
-    for (const ep of sub.episodes) {
-      const list = map.get(ep.season);
-      if (list) list.push(ep);
-      else map.set(ep.season, [ep]);
-    }
-    return Array.from(map.entries())
-      .sort(([a], [b]) => a - b)
-      .map(([season, episodes]) => ({
-        season,
-        episodes,
-        summary: summarizeEpisodes(episodes),
-      }));
-  }, [sub.episodes]);
+  const seasonGroups = useMemo(() => groupEpisodesBySeason(sub.episodes), [sub.episodes]);
 
   const seasonOptions = useMemo(() => {
     const set = new Set<number>();
@@ -380,7 +355,7 @@ function SubscriptionRow({
         <button
           type="button"
           onClick={() => onInspect()}
-          title="查看该片多站选种结果"
+          title="查看该片选种与进度详情"
           className="h-34 w-23 shrink-0 overflow-hidden rounded-[2px] border border-kine-line/15 bg-kine-bg p-0.5 transition hover:border-kine-accent/60"
         >
           <MediaPoster
@@ -438,7 +413,7 @@ function SubscriptionRow({
                   onChange={(e) =>
                     onChangeSeason(e.target.value ? Number(e.target.value) : null)
                   }
-                  title="切换追更季范围"
+                  title="切换追新季范围"
                   className="kine-select"
                 >
                   <option value="">整剧（全季）</option>
@@ -469,8 +444,8 @@ function SubscriptionRow({
               <button
                 type="button"
                 onClick={() => onInspect()}
-                title="进入多站选种打分"
-                className="kine-btn-ghost py-1.5"
+                title="进入多站选种与打分详情"
+                className="kine-btn-primary py-1.5"
               >
                 <Search className="h-3.5 w-3.5" />
                 选种
@@ -480,10 +455,11 @@ function SubscriptionRow({
                 type="button"
                 disabled={syncing}
                 onClick={onSync}
-                className="kine-btn-primary py-1.5"
+                title="检查订阅后新同步到本地的 RSS 缓存"
+                className="kine-btn-ghost py-1.5"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-                {syncing ? "巡检中..." : "立即巡检"}
+                {syncing ? "巡检中..." : "巡检新 RSS"}
               </button>
 
               {sub.status !== "completed" && (
@@ -507,7 +483,7 @@ function SubscriptionRow({
               <button
                 type="button"
                 onClick={onDelete}
-                title="取消订阅"
+                title="取消追新订阅"
                 className="kine-btn-ghost py-1.5 text-kine-muted hover:border-kine-crimson/60 hover:text-kine-crimson-text"
               >
                 <BookmarkMinus className="h-3.5 w-3.5" />
@@ -557,7 +533,7 @@ function SubscriptionRow({
                         <button
                           type="button"
                           onClick={() => onInspect(season)}
-                          title={`前往选种第 ${season} 季`}
+                          title={`进入选种第 ${season} 季`}
                           className="rounded-[2px] border border-kine-line/18 bg-kine-surface px-1.5 py-0.5 text-[10px] font-semibold text-kine-accent-text transition hover:border-kine-accent/60"
                         >
                           S{String(season).padStart(2, "0")}

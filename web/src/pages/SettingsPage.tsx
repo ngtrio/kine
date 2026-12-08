@@ -149,7 +149,7 @@ export function SettingsPage({ initialTab = "general" }: SettingsPageProps) {
       <div className="flex flex-wrap items-center justify-between gap-3 bg-kine-surface px-5 py-4">
         <div>
           <div className="font-tech text-[10px] uppercase tracking-[0.22em] text-kine-accent">
-            06 // SYSTEM CONFIGURATION
+            05 // SYSTEM CONFIGURATION
           </div>
           <h2 className="mt-0.5 font-editorial text-xl text-kine-ink">系统设置</h2>
         </div>

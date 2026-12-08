@@ -262,7 +262,7 @@ export function subscriptionStatusMeta(status: string): {
   switch (status) {
     case "active":
       return {
-        label: "追更中",
+        label: "追新中",
         className: "bg-kine-accent/15 text-kine-accent-text ring-kine-accent/38",
       };
     case "paused":

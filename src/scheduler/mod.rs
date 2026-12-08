@@ -55,8 +55,8 @@ pub const JOB_DEFINITIONS: &[JobDefinition] = &[
     },
     JobDefinition {
         key: JOB_SUBSCRIPTION_SYNC,
-        name: "订阅自动追更",
-        description: "遍历所有活跃的电影/剧集订阅，结合本地 RSS 与在线检索打分选种并自动推送至下载器",
+        name: "订阅追新巡检",
+        description: "遍历所有追新中的电影/剧集订阅，仅匹配订阅后新同步到的本地 RSS 资源并按打分自动推送至下载器（不倒查历史老种）",
         default_enabled: true,
         default_interval_secs: 30 * 60,
         min_interval_secs: 5 * 60,

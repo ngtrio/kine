@@ -5,24 +5,24 @@ use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch, post};
-use chrono::Utc;
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
 use crate::api::downloads::{PushDownloadRequest, push_torrent_to_downloader};
 use crate::auth::AuthUser;
+use crate::db::rss::RssTorrentRow;
 use crate::db::subscriptions::{
     CreateSubscriptionInput, SubscriptionWithEpisodes, UpdateSubscriptionPatch, UpsertEpisodeInput,
 };
-use crate::domain::{MediaServer, MediaType, SearchQuery, TorrentItem};
+use crate::domain::{MediaServer, MediaType, TorrentItem};
 use crate::error::{AppError, AppResult};
-use crate::indexer::registry::build_indexer;
 use crate::organizer::emby::EmbyClient;
 use crate::organizer::tmdb::TmdbClient;
 use crate::parser::is_season_pack;
 use crate::selector::{SiteScoringMeta, select_and_rank};
 
-const SEARCH_CACHE_TTL_SECS: i64 = 15 * 60;
+const RSS_PUBLISH_CLOCK_GRACE_MINS: i64 = 60;
 
 pub fn subscriptions_router() -> Router<AppState> {
     Router::new()
@@ -477,9 +477,9 @@ async fn sync_subscription(
 /// periodic background scheduler:
 /// 1. Refreshes TV episode list from TMDB (if configured).
 /// 2. Deduplicates against Emby library (`in_emby`).
-/// 3. Queries local RSS cache first, falling back to cached on-demand PT site search.
+/// 3. Matches ONLY newly arrived local RSS torrents (`fetched_at >= sub.created_at`, zero live site search).
 /// 4. Applies scoring profile hard filters & weighted ranking.
-/// 5. Pushes best matching torrent(s) to Transmission and updates episode status.
+/// 5. Pushes best matching new torrent(s) to Transmission and updates episode status.
 pub async fn sync_single_subscription(
     state: &AppState,
     subscription_id: i64,
@@ -684,8 +684,9 @@ pub async fn sync_single_subscription(
         .collect();
     let allowed_site_ids: Vec<i64> = sites.iter().map(|s| s.id).collect();
 
-    // Step 3A: Query local RSS cache first (zero risk to PT sites), checking both localized
-    // title and original_title (e.g. English PT torrent titles when TMDB returns zh-CN title).
+    // Step 3: Match ONLY new local RSS arrivals after subscription creation (zero live PT site search;
+    // historical/backlog torrents are selected manually in the 选片 workspace).
+    let sub_created_at = parse_utc_timestamp(&sub.created_at);
     let mut candidates: Vec<TorrentItem> = Vec::new();
     let mut seen_rss: HashSet<(i64, String)> = HashSet::new();
 
@@ -702,6 +703,9 @@ pub async fn sync_single_subscription(
         .unwrap_or_default();
 
     for row in rss_rows {
+        if !is_new_rss_for_subscription(&row, sub_created_at) {
+            continue;
+        }
         let item = row.to_torrent_item();
         if seen_rss.insert((item.site_id, item.site_torrent_id.clone())) {
             candidates.push(item);
@@ -720,6 +724,9 @@ pub async fn sync_single_subscription(
             .await
             .unwrap_or_default();
         for row in orig_rows {
+            if !is_new_rss_for_subscription(&row, sub_created_at) {
+                continue;
+            }
             let item = row.to_torrent_item();
             if seen_rss.insert((item.site_id, item.site_torrent_id.clone())) {
                 candidates.push(item);
@@ -729,72 +736,15 @@ pub async fn sync_single_subscription(
 
     filter_conflicting_imdb(&mut candidates, sub.imdb_id.as_deref());
 
-    let mut ranked = select_and_rank(candidates.clone(), &filters, &weights, &site_metas, true);
-    let need_live_search = match media_type {
-        MediaType::Movie => !ranked.iter().any(|c| c.passed),
-        MediaType::Tv => !covers_any_missing(&ranked, &missing_episodes, sub.season_number),
-    };
-
-    // Step 3B: On-demand rate-limited site search with 15-min search_cache fallback
-    if need_live_search {
-        let query = SearchQuery {
-            keyword: Some(
-                sub.original_title
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or(&sub.title)
-                    .to_string(),
-            ),
-            imdb_id: sub.imdb_id.clone(),
-            media_type: Some(media_type),
-        };
-
-        for site in &sites {
-            let cache_key = build_sub_search_cache_key(site.id, &query);
-            if let Ok(Some(cached)) = state.db.get_search_cache(&cache_key).await {
-                candidates.extend(cached);
-                continue;
-            }
-
-            let cfg = site.to_indexer_config();
-            let Ok(indexer) = build_indexer(
-                &cfg,
-                state.http_clients.clone(),
-                state.rate_limiter.clone(),
-                &state.templates,
-            ) else {
-                continue;
-            };
-
-            match indexer.search(&query).await {
-                Ok(items) => {
-                    let _ = state
-                        .db
-                        .put_search_cache(&cache_key, site.id, &items, SEARCH_CACHE_TTL_SECS)
-                        .await;
-                    candidates.extend(items);
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        site = %site.code,
-                        subscription_id = sub.id,
-                        error = %err,
-                        "Subscription on-demand site search failed"
-                    );
-                }
-            }
-        }
-
-        filter_conflicting_imdb(&mut candidates, sub.imdb_id.as_deref());
-        ranked = select_and_rank(candidates, &filters, &weights, &site_metas, true);
-    }
+    let ranked = select_and_rank(candidates, &filters, &weights, &site_metas, true);
 
     let passing: Vec<_> = ranked.into_iter().filter(|c| c.passed).collect();
     if passing.is_empty() {
         return Ok(SubscriptionSyncResult {
             matched: 0,
             pushed: 0,
-            message: "已检索 RSS 缓存与站点，未找到通过选种过滤条件的候选种子".to_string(),
+            message: "暂未在订阅后的新 RSS 中发现符合条件的资源（历史资源请在选片页手动选种）"
+                .to_string(),
         });
     }
 
@@ -944,18 +894,42 @@ pub async fn sync_single_subscription(
     })
 }
 
-fn covers_any_missing(
-    ranked: &[crate::selector::ScoredTorrent],
-    missing: &BTreeSet<(u32, u32)>,
-    sub_season: Option<i64>,
-) -> bool {
-    if missing.is_empty() {
-        return ranked.iter().any(|c| c.passed);
+fn parse_utc_timestamp(raw: &str) -> Option<DateTime<Utc>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
     }
-    ranked
-        .iter()
-        .filter(|c| c.passed)
-        .any(|c| !episodes_covered_by_candidate(c, missing, sub_season).is_empty())
+    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+        return Some(dt.with_timezone(&Utc));
+    }
+    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S") {
+        return Some(naive.and_utc());
+    }
+    None
+}
+
+/// Subscriptions only track newly arrived RSS releases after subscription creation:
+/// - `fetched_at` (first-seen timestamp) must be `>= sub.created_at`.
+/// - If `published_at` is present, it must also be within `RSS_PUBLISH_CLOCK_GRACE_MINS`
+///   of `sub.created_at` (preventing old torrents from an initial RSS seed from auto-triggering).
+fn is_new_rss_for_subscription(row: &RssTorrentRow, sub_created_at: Option<DateTime<Utc>>) -> bool {
+    let Some(created_at) = sub_created_at else {
+        return true;
+    };
+    if let Some(fetched_at) = parse_utc_timestamp(&row.fetched_at)
+        && fetched_at < created_at
+    {
+        return false;
+    }
+    if let Some(pub_raw) = row.published_at.as_deref()
+        && let Some(published_at) = parse_utc_timestamp(pub_raw)
+    {
+        let floor = created_at - Duration::minutes(RSS_PUBLISH_CLOCK_GRACE_MINS);
+        if published_at < floor {
+            return false;
+        }
+    }
+    true
 }
 
 fn episodes_covered_by_candidate(
@@ -1005,22 +979,6 @@ fn episodes_covered_by_candidate(
         .map(|ep| (season, ep))
         .filter(|pair| missing.contains(pair))
         .collect()
-}
-
-fn build_sub_search_cache_key(site_id: i64, query: &SearchQuery) -> String {
-    let mt = match query.media_type {
-        Some(MediaType::Movie) => "movie",
-        Some(MediaType::Tv) => "tv",
-        None => "all",
-    };
-    let imdb = query.imdb_id.as_deref().unwrap_or("");
-    let kw = query
-        .keyword
-        .as_deref()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    format!("sub:{site_id}:{mt}:{imdb}:{kw}")
 }
 
 /// Remove candidates that carry an explicit IMDb ID conflicting with the subscription's IMDb ID
@@ -1150,6 +1108,58 @@ mod tests {
 
         let mov = vec![make_sub(3, "movie", None)];
         assert!(validate_subscription_scope_conflict(&mov, None, MediaType::Movie, None).is_err());
+    }
+
+    #[test]
+    fn new_rss_filter_excludes_historical_and_accepts_post_subscription_arrivals() {
+        let sub_time = parse_utc_timestamp("2026-12-08T01:00:00Z");
+        let make_row = |fetched_at: &str, published_at: Option<&str>| RssTorrentRow {
+            id: 1,
+            site_id: 1,
+            site_code: "hdsky".to_string(),
+            site_torrent_id: "100".to_string(),
+            info_hash: None,
+            title: "Severance.S02E09.2160p.WEB-DL-ADWeb".to_string(),
+            subtitle: String::new(),
+            imdb_id: None,
+            tmdb_id: None,
+            media_type: Some(MediaType::Tv),
+            parsed: None,
+            size_bytes: 5_000_000_000,
+            seeders: 50,
+            leechers: 2,
+            promo: PromoType::Free,
+            has_hr: false,
+            download_url: "https://example.test/dl".to_string(),
+            details_url: None,
+            published_at: published_at.map(str::to_string),
+            fetched_at: fetched_at.to_string(),
+        };
+
+        // Fetched before subscription -> rejected
+        assert!(!is_new_rss_for_subscription(
+            &make_row("2026-12-08T00:45:00Z", Some("2026-12-08T00:40:00Z")),
+            sub_time
+        ));
+        // Fetched after subscription, but published days earlier (initial RSS backfill) -> rejected
+        assert!(!is_new_rss_for_subscription(
+            &make_row("2026-12-08T01:15:00Z", Some("2026-12-01T12:00:00Z")),
+            sub_time
+        ));
+        // Fetched after subscription & published within grace window / after -> accepted
+        assert!(is_new_rss_for_subscription(
+            &make_row("2026-12-08T01:15:00Z", Some("2026-12-08T01:05:00Z")),
+            sub_time
+        ));
+        assert!(is_new_rss_for_subscription(
+            &make_row("2026-12-08T01:02:00Z", Some("2026-12-08T00:50:00Z")),
+            sub_time
+        ));
+        // No published_at but first-seen at/after subscription -> accepted
+        assert!(is_new_rss_for_subscription(
+            &make_row("2026-12-08T01:00:00Z", None),
+            sub_time
+        ));
     }
 
     #[test]

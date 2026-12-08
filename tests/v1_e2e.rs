@@ -1363,7 +1363,9 @@ async fn v1_m4_m5_transmission_hardlink_subtitles_emby_manual_queue_and_subscrip
         .route(
             "/torrentrss.php",
             get(|| async {
-                r#"<?xml version="1.0" encoding="utf-8"?>
+                let pub_now = chrono::Utc::now().to_rfc2822();
+                format!(
+                    r#"<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0"><channel><title>HDSky</title>
   <item>
     <title><![CDATA[Shogun.2024.S01E02.2160p.WEB-DL.DDP5.1.Atmos.H.265-ADWeb [8.20 GB]]]></title>
@@ -1371,7 +1373,7 @@ async fn v1_m4_m5_transmission_hardlink_subtitles_emby_manual_queue_and_subscrip
     <guid isPermaLink="false">bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</guid>
     <description><![CDATA[[Free]]]></description>
     <enclosure url="/download.php?id=9002&amp;passkey=0123456789abcdef0123456789abcdef" length="8804682956" type="application/x-bittorrent" />
-    <pubDate>Thu, 16 May 2024 12:00:00 +0000</pubDate>
+    <pubDate>{pub_now}</pubDate>
   </item>
   <item>
     <title><![CDATA[Dune.2021.2160p.UHD.BluRay.REMUX.DoVi.Atmos-WiKi [沙丘 2021 简繁中字][65.00 GB]]]></title>
@@ -1379,9 +1381,10 @@ async fn v1_m4_m5_transmission_hardlink_subtitles_emby_manual_queue_and_subscrip
     <guid isPermaLink="false">cccccccccccccccccccccccccccccccccccccccc</guid>
     <description><![CDATA[IMDb: https://www.imdb.com/title/tt1160419/ [2xFree]]]></description>
     <enclosure url="/download.php?id=9003&amp;passkey=0123456789abcdef0123456789abcdef" length="69793218560" type="application/x-bittorrent" />
-    <pubDate>Thu, 16 May 2024 12:05:00 +0000</pubDate>
+    <pubDate>{pub_now}</pubDate>
   </item>
 </channel></rss>"#
+                )
             }),
         );
     let (pt_url, pt_srv) = spawn_mock_server(pt_router).await;
@@ -1637,11 +1640,8 @@ async fn v1_m4_m5_transmission_hardlink_subtitles_emby_manual_queue_and_subscrip
     // ------------------------------------------------------------------------
     // M5: Subscriptions — TV Emby dedup + English RSS Layer 1 + Movie conflicting IMDb guard
     // ------------------------------------------------------------------------
-    // Populate RSS cache from mock NexusPHP RSS feed
-    let rss_count = run_rss_sync_once(&state).await.unwrap();
-    assert_eq!(rss_count, 2);
-
     // Create TV subscription for Shogun S01 (TMDB title = "幕府将军", original_title = "Shogun")
+    // before new RSS arrives so the new-RSS-only subscription matcher accepts it.
     let sub_tv_res = req_raw(
         &app,
         Method::POST,
@@ -1663,6 +1663,10 @@ async fn v1_m4_m5_transmission_hardlink_subtitles_emby_manual_queue_and_subscrip
     assert_eq!(eps[0]["status"], "in_emby", "Emby dedup must mark S01E01 in_emby");
     assert_eq!(eps[1]["episode"], 2);
     assert_eq!(eps[1]["status"], "missing");
+
+    // Populate fresh RSS cache from mock NexusPHP RSS feed after subscription creation
+    let rss_count = run_rss_sync_once(&state).await.unwrap();
+    assert_eq!(rss_count, 2);
 
     // Sync TV subscription: MUST match Shogun S01E02 from local RSS cache via original_title (0 live site hits!)
     pt_live_search_hits.store(0, Ordering::SeqCst);

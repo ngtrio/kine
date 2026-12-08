@@ -120,8 +120,7 @@ impl Database {
                 has_hr = excluded.has_hr,
                 download_url = excluded.download_url,
                 details_url = COALESCE(excluded.details_url, rss_torrents.details_url),
-                published_at = COALESCE(excluded.published_at, rss_torrents.published_at),
-                fetched_at = excluded.fetched_at
+                published_at = COALESCE(excluded.published_at, rss_torrents.published_at)
              RETURNING id",
         )
         .bind(item.site_id)
@@ -192,8 +191,7 @@ impl Database {
                     has_hr = excluded.has_hr,
                     download_url = excluded.download_url,
                     details_url = COALESCE(excluded.details_url, rss_torrents.details_url),
-                    published_at = COALESCE(excluded.published_at, rss_torrents.published_at),
-                    fetched_at = excluded.fetched_at",
+                    published_at = COALESCE(excluded.published_at, rss_torrents.published_at)",
             )
             .bind(item.site_id)
             .bind(&item.site_torrent_id)

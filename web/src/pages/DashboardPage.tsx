@@ -120,7 +120,7 @@ export function DashboardPage() {
         </Link>
 
         <Link
-          to="/subscriptions"
+          to="/discover"
           className="group block px-5 py-4 transition hover:bg-kine-surface-active"
         >
           <div className="font-tech text-[10px] uppercase tracking-[0.18em] text-kine-muted">
@@ -409,10 +409,10 @@ export function DashboardPage() {
                   剧集追更步进矩阵
                 </span>
                 <Link
-                  to="/subscriptions"
+                  to="/discover"
                   className="inline-flex items-center gap-1 font-tech text-[10px] uppercase tracking-wider text-kine-accent hover:text-kine-accent-text"
                 >
-                  全部订阅 <ArrowRight className="h-3 w-3" />
+                  全部片单 <ArrowRight className="h-3 w-3" />
                 </Link>
               </div>
               <div className="space-y-4 p-5">
