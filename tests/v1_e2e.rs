@@ -2998,7 +2998,7 @@ async fn piggo_site_creation_and_sites_engine_migration_preserve_child_rows() {
         Some(&cookie),
         Some(json!({
             "code": "piggo",
-            "name": "PigGo (猪猪)",
+            "name": "PigGo",
             "template_id": "piggo",
             "domain": "https://api.piggo.me",
             "api_key": "0123456789abcdef0123456789abcdef",

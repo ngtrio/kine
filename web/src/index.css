@@ -141,105 +141,107 @@ html[data-theme="light"] {
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E");
 }
 
-/* Shared architectural form & action primitives */
-.kine-input {
-  width: 100%;
-  border-radius: 4px;
-  border: 1px solid color-mix(in oklab, var(--kine-line) 16%, transparent);
-  background-color: var(--kine-bg);
-  padding: 0.5rem 0.75rem;
-  font-size: 0.8125rem;
-  color: var(--kine-ink);
-  transition: border-color 150ms ease, background-color 150ms ease;
-}
+/* Shared architectural form & action primitives (layered so Tailwind v4 utilities like pl-9 / w-20 / h-9 override cleanly) */
+@layer components {
+  .kine-input {
+    width: 100%;
+    border-radius: 4px;
+    border: 1px solid color-mix(in oklab, var(--kine-line) 16%, transparent);
+    background-color: var(--kine-bg);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.8125rem;
+    color: var(--kine-ink);
+    transition: border-color 150ms ease, background-color 150ms ease;
+  }
 
-.kine-input::placeholder {
-  color: var(--kine-faint);
-}
+  .kine-input::placeholder {
+    color: var(--kine-faint);
+  }
 
-.kine-input:focus {
-  outline: none;
-  border-color: var(--kine-accent);
-}
+  .kine-input:focus {
+    outline: none;
+    border-color: var(--kine-accent);
+  }
 
-.kine-input:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
+  .kine-input:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 
-.kine-select {
-  border-radius: 4px;
-  border: 1px solid color-mix(in oklab, var(--kine-line) 16%, transparent);
-  background-color: var(--kine-bg);
-  padding: 0.45rem 0.7rem;
-  font-size: 0.75rem;
-  color: var(--kine-ink);
-  transition: border-color 150ms ease;
-}
+  .kine-select {
+    border-radius: 4px;
+    border: 1px solid color-mix(in oklab, var(--kine-line) 16%, transparent);
+    background-color: var(--kine-bg);
+    padding: 0.45rem 0.7rem;
+    font-size: 0.75rem;
+    color: var(--kine-ink);
+    transition: border-color 150ms ease;
+  }
 
-.kine-select:focus {
-  outline: none;
-  border-color: var(--kine-accent);
-}
+  .kine-select:focus {
+    outline: none;
+    border-color: var(--kine-accent);
+  }
 
-.kine-select:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
+  .kine-select:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 
-.kine-btn-primary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  border-radius: 4px;
-  background-color: var(--kine-accent);
-  padding: 0.45rem 0.9rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--kine-on-accent);
-  transition: background-color 150ms ease, opacity 150ms ease;
-}
+  .kine-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: 4px;
+    background-color: var(--kine-accent);
+    padding: 0.45rem 0.9rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--kine-on-accent);
+    transition: background-color 150ms ease, opacity 150ms ease;
+  }
 
-.kine-btn-primary:hover:not(:disabled) {
-  background-color: var(--kine-accent-hover);
-}
+  .kine-btn-primary:hover:not(:disabled) {
+    background-color: var(--kine-accent-hover);
+  }
 
-.kine-btn-primary:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
+  .kine-btn-primary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 
-.kine-btn-ghost {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  border-radius: 4px;
-  border: 1px solid color-mix(in oklab, var(--kine-line) 16%, transparent);
-  background-color: var(--kine-surface);
-  padding: 0.45rem 0.8rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--kine-body);
-  transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
-}
+  .kine-btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: 4px;
+    border: 1px solid color-mix(in oklab, var(--kine-line) 16%, transparent);
+    background-color: var(--kine-surface);
+    padding: 0.45rem 0.8rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--kine-body);
+    transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
+  }
 
-.kine-btn-ghost:hover:not(:disabled) {
-  border-color: color-mix(in oklab, var(--kine-accent) 60%, transparent);
-  color: var(--kine-accent-text);
-  background-color: var(--kine-surface-active);
-}
+  .kine-btn-ghost:hover:not(:disabled) {
+    border-color: color-mix(in oklab, var(--kine-accent) 60%, transparent);
+    color: var(--kine-accent-text);
+    background-color: var(--kine-surface-active);
+  }
 
-.kine-btn-ghost:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
+  .kine-btn-ghost:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 
-.kine-check {
-  height: 1rem;
-  width: 1rem;
-  accent-color: var(--kine-accent);
+  .kine-check {
+    height: 1rem;
+    width: 1rem;
+    accent-color: var(--kine-accent);
+  }
 }
 
 /* Adaptive scrollbars */

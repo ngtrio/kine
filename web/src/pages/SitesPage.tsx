@@ -16,6 +16,7 @@ import {
   Cloud,
   Copy,
   Edit3,
+  ExternalLink,
   FolderSync,
   KeyRound,
   Lock,
@@ -50,16 +51,44 @@ function isApiTokenEngine(engine: string): boolean {
   return engine === "mteam" || engine === "piggo";
 }
 
-function engineBadgeLabel(engine: string, templateId?: string | null): string {
-  if (engine === "mteam") return "M-TEAM V2";
-  if (engine === "piggo") return "PIGGO API";
-  return `NEXUSPHP${templateId ? ` · ${templateId}` : ""}`;
+function engineBadgeLabel(
+  engine: string,
+  templateId?: string | null,
+  siteCode?: string | null,
+): string {
+  if (engine === "mteam") return "API V2";
+  if (engine === "piggo") return "LAB API";
+  const tpl = templateId?.trim();
+  const code = siteCode?.trim();
+  if (tpl && (!code || tpl.toLowerCase() !== code.toLowerCase())) {
+    return `NEXUSPHP · ${tpl}`;
+  }
+  return "NEXUSPHP";
 }
 
 function templateEngineShortLabel(engine: string): string {
   if (engine === "mteam") return "API v2";
   if (engine === "piggo") return "Lab API";
   return "NexusPHP";
+}
+
+function siteHomeUrl(domain: string, engine: string): string | null {
+  const raw = domain.trim();
+  if (!raw) return null;
+  const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  try {
+    const url = new URL(candidate);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    const host = url.hostname.toLowerCase();
+    if (engine === "mteam" && host.startsWith("api.m-team.")) {
+      url.hostname = host.replace(/^api\./, "kp.");
+    } else if (engine === "piggo" && host === "api.piggo.me") {
+      url.hostname = "piggo.me";
+    }
+    return url.origin + (url.pathname === "/" ? "" : url.pathname);
+  } catch {
+    return null;
+  }
 }
 
 interface SiteFormState {
@@ -369,17 +398,29 @@ export function SitesPage() {
         header: "站点 / 引擎",
         cell: (info) => {
           const site = info.row.original;
+          const siteUrl = siteHomeUrl(site.domain, site.engine);
           return (
             <div className="min-w-[170px]">
               <div className="flex items-center gap-2">
-                <span className="font-medium text-kine-ink">{site.name}</span>
+                {siteUrl ? (
+                  <a
+                    href={siteUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={siteUrl}
+                    className="group inline-flex items-center gap-1.5 font-medium text-kine-ink transition hover:text-kine-accent-text"
+                  >
+                    <span>{site.name}</span>
+                    <ExternalLink className="h-3 w-3 shrink-0 text-kine-faint transition group-hover:text-kine-accent" />
+                  </a>
+                ) : (
+                  <span className="font-medium text-kine-ink">{site.name}</span>
+                )}
                 {!site.enabled && (
                   <Badge className="bg-kine-surface-2 text-kine-muted ring-kine-line/10">已禁用</Badge>
                 )}
               </div>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-kine-muted">
-                <span className="font-tech text-kine-body">{site.code}</span>
-                <span>·</span>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 <Badge
                   className={
                     isApiTokenEngine(site.engine)
@@ -387,11 +428,8 @@ export function SitesPage() {
                       : "bg-kine-surface-2 text-kine-secondary ring-kine-line/14 font-tech"
                   }
                 >
-                  {engineBadgeLabel(site.engine, site.template_id)}
+                  {engineBadgeLabel(site.engine, site.template_id, site.code)}
                 </Badge>
-              </div>
-              <div className="mt-0.5 truncate font-tech text-[10px] text-kine-faint">
-                {site.domain}
               </div>
             </div>
           );

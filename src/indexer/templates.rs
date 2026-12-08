@@ -509,6 +509,12 @@ mod tests {
         let ids: Vec<&str> = summaries.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, expected);
         assert!(summaries.iter().all(|s| s.source == "builtin"));
+        assert!(
+            summaries
+                .iter()
+                .all(|s| !s.name.contains(['(', ')', '（', '）'])),
+            "built-in template display names should not include parenthesized aliases"
+        );
         assert!(summaries.iter().all(|s| match s.id.as_str() {
             "mteam" => s.engine == "mteam",
             "piggo" => s.engine == "piggo",
@@ -516,20 +522,24 @@ mod tests {
         }));
 
         let mteam = store.get("mteam").unwrap();
+        assert_eq!(mteam.meta.name, "M-Team");
         assert_eq!(mteam.meta.engine, "mteam");
         assert_eq!(mteam.meta.default_domain, "https://api.m-team.cc");
         assert!(mteam.selectors.is_none());
 
         let piggo = store.get("piggo").unwrap();
+        assert_eq!(piggo.meta.name, "PigGo");
         assert_eq!(piggo.meta.engine, "piggo");
         assert_eq!(piggo.meta.default_domain, "https://api.piggo.me");
         assert!(piggo.selectors.is_none());
 
         let frds = store.get("frds").unwrap();
+        assert_eq!(frds.meta.name, "KeepFRDS");
         assert_eq!(frds.meta.default_domain, "https://pt.keepfrds.com");
         assert!(frds.selectors.as_ref().unwrap().swap_cjk_title);
 
         let ttg = store.get("ttg").unwrap();
+        assert_eq!(ttg.meta.name, "ToTheGlory");
         assert_eq!(ttg.meta.default_domain, "https://totheglory.im");
         assert_eq!(ttg.search.path, "browse.php");
         assert_eq!(ttg.search.imdb_prefix.as_deref(), Some("imdb"));

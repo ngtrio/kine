@@ -1991,7 +1991,7 @@ mod tests {
         let site = SiteConfig {
             id: 10,
             code: "ttg".to_string(),
-            name: "ToTheGlory (TTG)".to_string(),
+            name: "ToTheGlory".to_string(),
             engine: "nexusphp".to_string(),
             template_id: Some("ttg".to_string()),
             domain: format!("http://{addr}"),

@@ -707,7 +707,7 @@ mod tests {
         let site = SiteConfig {
             id: 11,
             code: "piggo".to_string(),
-            name: "PigGo (猪猪)".to_string(),
+            name: "PigGo".to_string(),
             engine: "piggo".to_string(),
             template_id: Some("piggo".to_string()),
             domain: base_url,

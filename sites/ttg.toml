@@ -1,6 +1,6 @@
 [meta]
 id = "ttg"
-name = "ToTheGlory (TTG)"
+name = "ToTheGlory"
 engine = "nexusphp"
 default_domain = "https://totheglory.im"
 
