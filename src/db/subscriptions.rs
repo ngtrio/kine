@@ -170,6 +170,32 @@ impl Database {
         }
     }
 
+    pub async fn find_subscriptions_by_tmdb(
+        &self,
+        tmdb_id: i64,
+        media_type: &str,
+    ) -> AppResult<Vec<SubscriptionWithEpisodes>> {
+        let rows = sqlx::query(
+            "SELECT id, tmdb_id, imdb_id, media_type, title, original_title, year, poster_path,
+                    season_number, scoring_profile_id, site_ids_json, status, created_at, updated_at
+             FROM subscriptions
+             WHERE tmdb_id = ?1 AND media_type = ?2
+             ORDER BY season_number ASC, id ASC",
+        )
+        .bind(tmdb_id)
+        .bind(media_type)
+        .fetch_all(self.pool())
+        .await?;
+
+        let mut results = Vec::with_capacity(rows.len());
+        for row in rows {
+            let sub_id: i64 = row.get("id");
+            let episodes = self.list_subscription_episodes(sub_id).await?;
+            results.push(map_subscription_row(&row, episodes));
+        }
+        Ok(results)
+    }
+
     pub async fn create_subscription(
         &self,
         input: &CreateSubscriptionInput,
@@ -348,6 +374,54 @@ impl Database {
         Ok(res.rows_affected() > 0)
     }
 
+    pub async fn delete_episodes_outside_season(
+        &self,
+        subscription_id: i64,
+        season: i64,
+    ) -> AppResult<usize> {
+        let res = sqlx::query(
+            "DELETE FROM subscription_episodes
+             WHERE subscription_id = ?1 AND season != ?2",
+        )
+        .bind(subscription_id)
+        .bind(season)
+        .execute(self.pool())
+        .await?;
+        Ok(res.rows_affected() as usize)
+    }
+
+    /// Auto-complete a single-season TV subscription once every tracked episode in that season
+    /// is `in_emby` or `organized`. Whole-series (`season_number IS NULL`) subscriptions stay
+    /// `active` so newly announced future seasons continue to be tracked automatically.
+    pub async fn maybe_complete_season_subscription(&self, subscription_id: i64) -> AppResult<bool> {
+        let Some(sub) = self.get_subscription(subscription_id).await? else {
+            return Ok(false);
+        };
+        if sub.media_type != "tv"
+            || sub.status != "active"
+            || sub.season_number.is_none()
+            || sub.episodes.is_empty()
+        {
+            return Ok(false);
+        }
+        if !sub
+            .episodes
+            .iter()
+            .all(|ep| ep.status == "in_emby" || ep.status == "organized")
+        {
+            return Ok(false);
+        }
+        self.update_subscription(
+            subscription_id,
+            &UpdateSubscriptionPatch {
+                status: Some("completed".to_string()),
+                ..Default::default()
+            },
+        )
+        .await?;
+        Ok(true)
+    }
+
     pub async fn mark_episodes_in_emby(
         &self,
         subscription_id: i64,
@@ -448,6 +522,32 @@ mod tests {
         assert_eq!(loaded.episodes.len(), 2);
         assert_eq!(loaded.episodes[0].status, "in_emby");
         assert_eq!(loaded.episodes[1].status, "missing");
+
+        // Single-season subscription auto-completes once all episodes are done
+        assert!(!db.maybe_complete_season_subscription(sub.id).await.unwrap());
+        db.set_episode_status(sub.id, 1, 2, "organized", None)
+            .await
+            .unwrap();
+        assert!(db.maybe_complete_season_subscription(sub.id).await.unwrap());
+        let completed_sub = db.get_subscription(sub.id).await.unwrap().unwrap();
+        assert_eq!(completed_sub.status, "completed");
+
+        // delete_episodes_outside_season removes non-target seasons cleanly
+        db.upsert_subscription_episodes(
+            sub.id,
+            &[UpsertEpisodeInput {
+                season: 2,
+                episode: 1,
+                air_date: None,
+                status: "missing".to_string(),
+            }],
+        )
+        .await
+        .unwrap();
+        assert_eq!(db.delete_episodes_outside_season(sub.id, 2).await.unwrap(), 2);
+        let pruned = db.get_subscription(sub.id).await.unwrap().unwrap();
+        assert_eq!(pruned.episodes.len(), 1);
+        assert_eq!(pruned.episodes[0].season, 2);
 
         let paused = db
             .update_subscription(

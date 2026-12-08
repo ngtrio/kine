@@ -102,6 +102,7 @@ pub fn parse_title(raw: &str) -> ParsedMedia {
         year,
         media_type,
         season: se.season,
+        season_end: se.season_end,
         episodes: se.episodes,
         resolution,
         source,
@@ -135,6 +136,13 @@ pub fn parse_torrent(title: &str, subtitle: &str) -> ParsedMedia {
         parsed.media_type = Some(MediaType::Tv);
         if parsed.season.is_none() && sub_se.season.is_some() {
             parsed.season = sub_se.season;
+            parsed.season_end = sub_se.season_end;
+        } else if parsed.season_end.is_none()
+            && sub_se.season.is_some()
+            && sub_se.season == parsed.season
+            && sub_se.season_end.is_some()
+        {
+            parsed.season_end = sub_se.season_end;
         }
         if parsed.episodes.is_empty() && !sub_se.episodes.is_empty() {
             parsed.episodes = sub_se.episodes;
@@ -190,6 +198,21 @@ pub fn is_season_pack(raw_title: &str, parsed: &ParsedMedia) -> bool {
     re_complete_pack().is_match(raw_title)
 }
 
+/// Extract an unambiguous single season number from a directory name
+/// (e.g. `Season 02`, `S02`, `第2季`). Returns `None` for multi-season folders like `S01-S03`.
+pub fn extract_season_from_folder(dir_name: &str) -> Option<u32> {
+    let trimmed = dir_name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let se = extract_season_episodes(trimmed);
+    let start = se.season?;
+    if se.season_end.is_some_and(|end| end > start) {
+        return None;
+    }
+    Some(start)
+}
+
 /// Compute normalized title similarity in `[0.0, 1.0]` for TMDB candidate matching.
 pub fn title_similarity(a: &str, b: &str) -> f64 {
     let norm_a = normalize_for_similarity(a);
@@ -225,6 +248,7 @@ pub fn title_similarity(a: &str, b: &str) -> f64 {
 struct SeasonEpisodeMatch {
     is_tv: bool,
     season: Option<u32>,
+    season_end: Option<u32>,
     episodes: Vec<u32>,
     first_pos: Option<usize>,
 }
@@ -444,6 +468,7 @@ fn is_known_pt_group(tok: &str) -> bool {
 fn extract_season_episodes(s: &str) -> SeasonEpisodeMatch {
     let mut is_tv = false;
     let mut season: Option<u32> = None;
+    let mut season_end: Option<u32> = None;
     let mut episodes: Vec<u32> = Vec::new();
     let mut first_pos: Option<usize> = None;
 
@@ -495,6 +520,7 @@ fn extract_season_episodes(s: &str) -> SeasonEpisodeMatch {
         return SeasonEpisodeMatch {
             is_tv,
             season,
+            season_end: None,
             episodes,
             first_pos,
         };
@@ -526,21 +552,34 @@ fn extract_season_episodes(s: &str) -> SeasonEpisodeMatch {
             return SeasonEpisodeMatch {
                 is_tv,
                 season,
+                season_end: None,
                 episodes,
                 first_pos,
             };
         }
     }
 
-    // Pattern 3: Chinese 第X季 (with optional 第Y集 / 第Y-Z集)
+    // Pattern 3: Chinese 第X季 or 第X-Y季 / 第X季-第Y季 (with optional 第Y集 / 第Y-Z集)
     static CN_SEASON_RE: OnceLock<Regex> = OnceLock::new();
-    let re_cn_s = CN_SEASON_RE
-        .get_or_init(|| Regex::new(r"第([0-9一二三四五六七八九十零两]{1,4})季").unwrap());
+    let re_cn_s = CN_SEASON_RE.get_or_init(|| {
+        Regex::new(
+            r"第([0-9一二三四五六七八九十零两]{1,4})(?:季?\s*[-~–—至到]\s*第?([0-9一二三四五六七八九十零两]{1,4}))?季",
+        )
+        .unwrap()
+    });
     if let Some(caps) = re_cn_s.captures(s) {
         let full = caps.get(0).unwrap();
         if let Some(sn) = parse_cn_or_arabic_num(caps.get(1).unwrap().as_str()) {
             is_tv = true;
             season = Some(sn);
+            if let Some(end_sn) = caps
+                .get(2)
+                .and_then(|m| parse_cn_or_arabic_num(m.as_str()))
+                && end_sn > sn
+                && end_sn - sn <= 30
+            {
+                season_end = Some(end_sn);
+            }
             record_pos(full.start());
         }
     }
@@ -580,12 +619,18 @@ fn extract_season_episodes(s: &str) -> SeasonEpisodeMatch {
     if season.is_none() {
         static SEASON_ONLY_RE: OnceLock<Regex> = OnceLock::new();
         let re_so = SEASON_ONLY_RE.get_or_init(|| {
-            Regex::new(r"(?i)(?:^|[\s._\-\[\(【])(?:Complete[\s._]+)?S(\d{1,2})(?:[-~]S?\d{1,2})?(?:$|[\s._\-\]\)】])").unwrap()
+            Regex::new(r"(?i)(?:^|[\s._\-\[\(【])(?:Complete[\s._]+)?S(\d{1,2})(?:\s*[-~–—]\s*S?(\d{1,2}))?(?:$|[\s._\-\]\)】])").unwrap()
         });
         if let Some(caps) = re_so.captures(s) {
             if let Ok(sn) = caps.get(1).unwrap().as_str().parse::<u32>() {
                 is_tv = true;
                 season = Some(sn);
+                if let Some(end_sn) = caps.get(2).and_then(|m| m.as_str().parse::<u32>().ok())
+                    && end_sn > sn
+                    && end_sn - sn <= 30
+                {
+                    season_end = Some(end_sn);
+                }
                 let full = caps.get(0).unwrap();
                 let start = if full.as_str().starts_with([' ', '.', '_', '-', '[', '(', '【']) {
                     let first_char_len = full.as_str().chars().next().map_or(0, char::len_utf8);
@@ -598,7 +643,7 @@ fn extract_season_episodes(s: &str) -> SeasonEpisodeMatch {
         } else {
             static SEASON_WORD_RE: OnceLock<Regex> = OnceLock::new();
             let re_sw = SEASON_WORD_RE.get_or_init(|| {
-                Regex::new(r"(?i)(?:^|[\s._\-\[\(【])Season[\s._]*(\d{1,2})(?:$|[\s._\-\]\)】])")
+                Regex::new(r"(?i)(?:^|[\s._\-\[\(【])Seasons?[\s._]*(\d{1,2})(?:\s*[-~–—]\s*(?:Season[\s._]*)?(\d{1,2}))?(?:$|[\s._\-\]\)】])")
                     .unwrap()
             });
             if let Some(caps) = re_sw.captures(s)
@@ -606,6 +651,12 @@ fn extract_season_episodes(s: &str) -> SeasonEpisodeMatch {
             {
                 is_tv = true;
                 season = Some(sn);
+                if let Some(end_sn) = caps.get(2).and_then(|m| m.as_str().parse::<u32>().ok())
+                    && end_sn > sn
+                    && end_sn - sn <= 30
+                {
+                    season_end = Some(end_sn);
+                }
                 let full = caps.get(0).unwrap();
                 let first_char_len = full.as_str().chars().next().map_or(0, char::len_utf8);
                 let start = if full.as_str().starts_with([' ', '.', '_', '-', '[', '(', '【']) {
@@ -653,6 +704,7 @@ fn extract_season_episodes(s: &str) -> SeasonEpisodeMatch {
     SeasonEpisodeMatch {
         is_tv,
         season,
+        season_end,
         episodes,
         first_pos,
     }
@@ -1596,6 +1648,36 @@ mod tests {
         assert_eq!(sub_ep.season, Some(1));
         assert_eq!(sub_ep.episodes, vec![8]);
         assert!(sub_ep.has_chinese_sub);
+    }
+
+    #[test]
+    fn parses_multi_season_ranges_and_folder_seasons() {
+        let s_range = parse_title("Severance.S01-S02.2160p.ATVP.WEB-DL.DDP5.1.Atmos.DV.H.265-OurTV");
+        assert_eq!(s_range.media_type, Some(MediaType::Tv));
+        assert_eq!(s_range.season, Some(1));
+        assert_eq!(s_range.season_end, Some(2));
+        assert_eq!(s_range.season_range(), Some((1, 2)));
+        assert!(s_range.is_multi_season());
+        assert!(is_season_pack(
+            "Severance.S01-S02.2160p.ATVP.WEB-DL.DDP5.1.Atmos.DV.H.265-OurTV",
+            &s_range
+        ));
+
+        let word_range = parse_title("Breaking.Bad.Seasons.1-5.1080p.BluRay.x265-FRDS");
+        assert_eq!(word_range.season, Some(1));
+        assert_eq!(word_range.season_end, Some(5));
+
+        let cn_range = parse_torrent(
+            "Severance.Complete.2160p.WEB-DL-CMCTV",
+            "人生切割术 第1-2季合集 | 杜比视界中字",
+        );
+        assert_eq!(cn_range.season, Some(1));
+        assert_eq!(cn_range.season_end, Some(2));
+
+        assert_eq!(extract_season_from_folder("Season 02"), Some(2));
+        assert_eq!(extract_season_from_folder("S03"), Some(3));
+        assert_eq!(extract_season_from_folder("第2季"), Some(2));
+        assert_eq!(extract_season_from_folder("Severance.S01-S02.2160p"), None);
     }
 
     #[test]

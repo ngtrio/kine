@@ -2,17 +2,18 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  BookmarkMinus,
   Compass,
   Pause,
   Play,
   Radio,
   RefreshCw,
   Search,
-  Trash2,
 } from "lucide-react";
 import {
   api,
   type MediaType,
+  type SubscriptionEpisode,
   type SubscriptionSyncResult,
   type SubscriptionWithEpisodes,
 } from "../api/client";
@@ -83,9 +84,14 @@ export function SubscriptionsPage() {
       patch,
     }: {
       id: number;
-      patch: { status?: "active" | "paused" | "completed"; scoring_profile_id?: number | null };
+      patch: {
+        status?: "active" | "paused" | "completed";
+        scoring_profile_id?: number | null;
+        season_number?: number | null;
+      };
     }) => api.updateSubscription(id, patch),
     onSuccess: async () => {
+      setBanner(null);
       await queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
       await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
@@ -96,13 +102,13 @@ export function SubscriptionsPage() {
     mutationFn: (id: number) => api.deleteSubscription(id),
     onSuccess: async () => {
       setDeletingSub(null);
-      setBanner({ ok: true, text: "已移除订阅" });
+      setBanner({ ok: true, text: "已取消订阅" });
       await queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
       await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
     onError: (err) => {
       setDeletingSub(null);
-      setBanner({ ok: false, text: extractErrorMessage(err, "删除订阅失败") });
+      setBanner({ ok: false, text: extractErrorMessage(err, "取消订阅失败") });
     },
   });
 
@@ -229,11 +235,18 @@ export function SubscriptionsPage() {
               profiles={profiles}
               syncing={syncingId === sub.id}
               feedback={syncFeedback[sub.id]}
-              onInspect={() => {
+              onInspect={(seasonNum) => {
                 const mt: MediaType = sub.media_type === "tv" ? "tv" : "movie";
+                const resolvedSeason =
+                  seasonNum !== undefined ? seasonNum : (sub.season_number ?? 0);
                 void navigate({
                   to: "/discover",
-                  search: { tab: "tmdb", tmdbId: sub.tmdb_id, mediaType: mt },
+                  search: {
+                    tab: "tmdb",
+                    tmdbId: sub.tmdb_id,
+                    mediaType: mt,
+                    ...(mt === "tv" ? { season: resolvedSeason } : {}),
+                  },
                 });
               }}
               onSync={() => syncMutation.mutate(sub.id)}
@@ -249,6 +262,12 @@ export function SubscriptionsPage() {
                   patch: { scoring_profile_id: profileId },
                 })
               }
+              onChangeSeason={(seasonNumber) =>
+                updateMutation.mutate({
+                  id: sub.id,
+                  patch: { season_number: seasonNumber },
+                })
+              }
               onDelete={() => setDeletingSub(sub)}
             />
           ))}
@@ -261,14 +280,20 @@ export function SubscriptionsPage() {
         onConfirm={() => {
           if (deletingSub) deleteMutation.mutate(deletingSub.id);
         }}
-        title="删除追更订阅"
+        title="取消追更订阅"
         description={
           deletingSub
-            ? `确定删除订阅「${deletingSub.title}」？已下载和已入库的媒体文件不受影响。`
+            ? `确定取消订阅「${deletingSub.title}${
+                deletingSub.media_type === "tv"
+                  ? deletingSub.season_number != null
+                    ? ` · S${String(deletingSub.season_number).padStart(2, "0")}`
+                    : " · 全季"
+                  : ""
+              }」？已下载和已入库的媒体文件不受影响。`
             : ""
         }
-        confirmLabel="确认删除"
-        pendingLabel="删除中..."
+        confirmLabel="确认取消订阅"
+        pendingLabel="取消中..."
         pending={deleteMutation.isPending}
       />
     </div>
@@ -280,11 +305,31 @@ interface SubscriptionRowProps {
   profiles: { id: number; name: string }[];
   syncing: boolean;
   feedback?: { ok: boolean; text: string };
-  onInspect: () => void;
+  onInspect: (seasonNum?: number) => void;
   onSync: () => void;
   onTogglePause: () => void;
   onChangeProfile: (profileId: number | null) => void;
+  onChangeSeason: (seasonNumber: number | null) => void;
   onDelete: () => void;
+}
+
+function summarizeEpisodes(episodes: SubscriptionEpisode[]) {
+  const stats = {
+    total: episodes.length,
+    in_emby: 0,
+    organized: 0,
+    downloading: 0,
+    missing: 0,
+  };
+  for (const ep of episodes) {
+    if (ep.status === "in_emby") stats.in_emby += 1;
+    else if (ep.status === "organized") stats.organized += 1;
+    else if (ep.status === "downloading") stats.downloading += 1;
+    else stats.missing += 1;
+  }
+  const done = stats.in_emby + stats.organized;
+  const pct = stats.total > 0 ? Math.round((done / stats.total) * 100) : 0;
+  return { ...stats, done, pct };
 }
 
 function SubscriptionRow({
@@ -296,28 +341,37 @@ function SubscriptionRow({
   onSync,
   onTogglePause,
   onChangeProfile,
+  onChangeSeason,
   onDelete,
 }: SubscriptionRowProps) {
   const statusInfo = subscriptionStatusMeta(sub.status);
 
-  const epSummary = useMemo(() => {
-    const stats = {
-      total: sub.episodes.length,
-      in_emby: 0,
-      organized: 0,
-      downloading: 0,
-      missing: 0,
-    };
+  const epSummary = useMemo(() => summarizeEpisodes(sub.episodes), [sub.episodes]);
+
+  const seasonGroups = useMemo(() => {
+    const map = new Map<number, SubscriptionEpisode[]>();
     for (const ep of sub.episodes) {
-      if (ep.status === "in_emby") stats.in_emby += 1;
-      else if (ep.status === "organized") stats.organized += 1;
-      else if (ep.status === "downloading") stats.downloading += 1;
-      else stats.missing += 1;
+      const list = map.get(ep.season);
+      if (list) list.push(ep);
+      else map.set(ep.season, [ep]);
     }
-    const done = stats.in_emby + stats.organized;
-    const pct = stats.total > 0 ? Math.round((done / stats.total) * 100) : 0;
-    return { ...stats, done, pct };
+    return Array.from(map.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([season, episodes]) => ({
+        season,
+        episodes,
+        summary: summarizeEpisodes(episodes),
+      }));
   }, [sub.episodes]);
+
+  const seasonOptions = useMemo(() => {
+    const set = new Set<number>();
+    if (sub.season_number != null && sub.season_number > 0) set.add(sub.season_number);
+    for (const g of seasonGroups) {
+      if (g.season > 0) set.add(g.season);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [sub.season_number, seasonGroups]);
 
   return (
     <div className="bg-kine-surface/70 px-5 py-5 transition hover:bg-kine-surface-2">
@@ -325,7 +379,7 @@ function SubscriptionRow({
         {/* Framed Poster */}
         <button
           type="button"
-          onClick={onInspect}
+          onClick={() => onInspect()}
           title="查看该片多站选种结果"
           className="h-34 w-23 shrink-0 overflow-hidden rounded-[2px] border border-kine-line/15 bg-kine-bg p-0.5 transition hover:border-kine-accent/60"
         >
@@ -348,7 +402,7 @@ function SubscriptionRow({
               <div className="flex flex-wrap items-baseline gap-2.5">
                 <button
                   type="button"
-                  onClick={onInspect}
+                  onClick={() => onInspect()}
                   className="font-editorial truncate text-xl text-kine-ink transition hover:text-kine-accent-text"
                 >
                   {sub.title}
@@ -361,7 +415,7 @@ function SubscriptionRow({
                   {sub.media_type === "tv"
                     ? sub.season_number != null
                       ? `S${String(sub.season_number).padStart(2, "0")}`
-                      : "TV ALL"
+                      : "整剧 · 全季"
                     : "FILM"}
                 </Badge>
               </div>
@@ -378,6 +432,24 @@ function SubscriptionRow({
 
             {/* Controls */}
             <div className="flex flex-wrap items-center gap-2">
+              {sub.media_type === "tv" && seasonOptions.length > 0 && (
+                <select
+                  value={sub.season_number ?? ""}
+                  onChange={(e) =>
+                    onChangeSeason(e.target.value ? Number(e.target.value) : null)
+                  }
+                  title="切换追更季范围"
+                  className="kine-select"
+                >
+                  <option value="">整剧（全季）</option>
+                  {seasonOptions.map((s) => (
+                    <option key={s} value={s}>
+                      仅第 {s} 季 (S{String(s).padStart(2, "0")})
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <select
                 value={sub.scoring_profile_id ?? ""}
                 onChange={(e) =>
@@ -396,7 +468,7 @@ function SubscriptionRow({
 
               <button
                 type="button"
-                onClick={onInspect}
+                onClick={() => onInspect()}
                 title="进入多站选种打分"
                 className="kine-btn-ghost py-1.5"
               >
@@ -435,10 +507,11 @@ function SubscriptionRow({
               <button
                 type="button"
                 onClick={onDelete}
-                title="删除订阅"
-                className="rounded border border-kine-line/14 p-1.5 text-kine-muted transition hover:border-kine-crimson hover:text-kine-crimson-text"
+                title="取消订阅"
+                className="kine-btn-ghost py-1.5 text-kine-muted hover:border-kine-crimson/60 hover:text-kine-crimson-text"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <BookmarkMinus className="h-3.5 w-3.5" />
+                取消订阅
               </button>
             </div>
           </div>
@@ -455,42 +528,76 @@ function SubscriptionRow({
             </div>
           )}
 
-          {/* Tactile Hardware Step-Sequencer Episode Matrix */}
-          {sub.episodes.length > 0 && (
-            <div className="space-y-2.5 rounded border border-kine-line/10 bg-kine-bg p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 font-tech text-[11px]">
-                <span className="text-kine-body">
-                  进度 {epSummary.done} / {epSummary.total}{" "}
-                  <span className="text-kine-accent">({epSummary.pct}%)</span>
-                </span>
-                <div className="flex flex-wrap items-center gap-3 text-[10px]">
-                  <span className="text-kine-sage">EMBY {epSummary.in_emby}</span>
-                  <span className="text-kine-sage-text/80">硬链 {epSummary.organized}</span>
-                  <span className="text-kine-accent">下载中 {epSummary.downloading}</span>
-                  <span className="text-kine-faint">缺失 {epSummary.missing}</span>
-                </div>
-              </div>
-
-              <div className="h-1 w-full overflow-hidden bg-kine-track">
-                <div
-                  className="h-full bg-gradient-to-r from-kine-accent to-kine-sage transition-all"
-                  style={{ width: `${epSummary.pct}%` }}
-                />
-              </div>
-
-              <div className="grid grid-cols-6 gap-1.5 pt-0.5 sm:grid-cols-10 lg:grid-cols-12">
-                {sub.episodes.map((ep) => {
-                  const meta = episodeStatusMeta(ep.status);
-                  return (
-                    <span
-                      key={ep.id}
-                      title={`${formatEpisodeCode(ep.season, ep.episode)} · ${meta.label}${ep.air_date ? ` · 播出 ${ep.air_date}` : ""}`}
-                      className={`rounded-[2px] border py-1 text-center font-tech text-[10px] ${meta.padClass}`}
-                    >
-                      {formatEpisodeCode(ep.season, ep.episode)}
+          {/* Per-Season Tactile Hardware Step-Sequencer Episode Matrix */}
+          {seasonGroups.length > 0 && (
+            <div className="space-y-3 rounded border border-kine-line/10 bg-kine-bg p-3.5">
+              {seasonGroups.length > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-kine-line/10 pb-2.5 font-tech text-[11px]">
+                  <span className="text-kine-body">
+                    全剧总进度 {epSummary.done} / {epSummary.total}{" "}
+                    <span className="text-kine-accent">({epSummary.pct}%)</span>
+                    <span className="ml-2 text-[10px] text-kine-muted">
+                      共 {seasonGroups.length} 季
                     </span>
-                  );
-                })}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-3 text-[10px]">
+                    <span className="text-kine-sage">EMBY {epSummary.in_emby}</span>
+                    <span className="text-kine-sage-text/80">硬链 {epSummary.organized}</span>
+                    <span className="text-kine-accent">下载中 {epSummary.downloading}</span>
+                    <span className="text-kine-faint">缺失 {epSummary.missing}</span>
+                  </div>
+                </div>
+              )}
+
+              <div className="divide-y divide-kine-line/8">
+                {seasonGroups.map(({ season, episodes, summary }) => (
+                  <div key={season} className="space-y-2 py-2.5 first:pt-0 last:pb-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-tech text-[11px]">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onInspect(season)}
+                          title={`前往选种第 ${season} 季`}
+                          className="rounded-[2px] border border-kine-line/18 bg-kine-surface px-1.5 py-0.5 text-[10px] font-semibold text-kine-accent-text transition hover:border-kine-accent/60"
+                        >
+                          S{String(season).padStart(2, "0")}
+                        </button>
+                        <span className="text-kine-body">
+                          {summary.done} / {summary.total}{" "}
+                          <span className="text-kine-accent">({summary.pct}%)</span>
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-[10px]">
+                        <span className="text-kine-sage">EMBY {summary.in_emby}</span>
+                        <span className="text-kine-sage-text/80">硬链 {summary.organized}</span>
+                        <span className="text-kine-accent">下载中 {summary.downloading}</span>
+                        <span className="text-kine-faint">缺失 {summary.missing}</span>
+                      </div>
+                    </div>
+
+                    <div className="h-1 w-full overflow-hidden bg-kine-track">
+                      <div
+                        className="h-full bg-gradient-to-r from-kine-accent to-kine-sage transition-all"
+                        style={{ width: `${summary.pct}%` }}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-6 gap-1.5 pt-0.5 sm:grid-cols-10 lg:grid-cols-12">
+                      {episodes.map((ep) => {
+                        const meta = episodeStatusMeta(ep.status);
+                        return (
+                          <span
+                            key={ep.id}
+                            title={`${formatEpisodeCode(ep.season, ep.episode)} · ${meta.label}${ep.air_date ? ` · 播出 ${ep.air_date}` : ""}`}
+                            className={`rounded-[2px] border py-1 text-center font-tech text-[10px] ${meta.padClass}`}
+                          >
+                            E{String(ep.episode).padStart(2, "0")}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           )}

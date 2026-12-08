@@ -21,6 +21,7 @@ use crate::downloader::rebase_remote_download_dir;
 use crate::error::{AppError, AppResult};
 use crate::indexer::registry::build_indexer;
 use crate::organizer::pipeline::{organize_download_task, resolve_manual_transfer};
+use crate::parser::{is_season_pack, parse_title};
 use crate::scheduler::jobs::run_transmission_poll_once;
 
 const LIVE_POLL_TIMEOUT_SECS: u64 = 3;
@@ -427,6 +428,40 @@ pub async fn push_torrent_to_downloader(
         })
         .await?;
 
+    // Auto-associate manual pushes with an existing active subscription when possible
+    let parsed_push = parse_title(&req.title);
+    let mut auto_linked_sub = None;
+    let resolved_subscription_id = if req.subscription_id.is_some() {
+        req.subscription_id
+    } else if let (Some(tmdb_id), Some(mt)) = (req.tmdb_id, normalized_media_type.as_deref()) {
+        let candidates = state
+            .db
+            .find_subscriptions_by_tmdb(tmdb_id, mt)
+            .await
+            .unwrap_or_default();
+        let active: Vec<_> = candidates
+            .into_iter()
+            .filter(|s| s.status == "active")
+            .collect();
+        let matched = if mt == "movie" {
+            active.into_iter().next()
+        } else {
+            match parsed_push.season_range() {
+                Some((s_start, s_end)) if s_start == s_end => active
+                    .iter()
+                    .find(|s| s.season_number == Some(i64::from(s_start)))
+                    .or_else(|| active.iter().find(|s| s.season_number.is_none()))
+                    .cloned(),
+                _ => active.into_iter().find(|s| s.season_number.is_none()),
+            }
+        };
+        let matched_id = matched.as_ref().map(|s| s.id);
+        auto_linked_sub = matched;
+        matched_id
+    } else {
+        None
+    };
+
     let task = state
         .db
         .upsert_download_task(&UpsertDownloadTaskInput {
@@ -435,8 +470,8 @@ pub async fn push_torrent_to_downloader(
             site_id: Some(site.id),
             site_torrent_id: Some(req.site_torrent_id.clone()),
             tmdb_id: req.tmdb_id,
-            media_type: normalized_media_type,
-            subscription_id: req.subscription_id,
+            media_type: normalized_media_type.clone(),
+            subscription_id: resolved_subscription_id,
             title: req.title.clone(),
             save_path: downloader.default_download_dir.clone(),
             total_size_bytes: req.size_bytes.unwrap_or(0) as i64,
@@ -445,6 +480,54 @@ pub async fn push_torrent_to_downloader(
             error_msg: None,
         })
         .await?;
+
+    // Reflect manually pushed TV episodes in the auto-linked subscription's episode matrix
+    if let Some(sub) = auto_linked_sub
+        && normalized_media_type.as_deref() == Some("tv")
+    {
+        if is_season_pack(&req.title, &parsed_push)
+            && let Some((s_start, s_end)) = parsed_push.season_range()
+        {
+            for ep in &sub.episodes {
+                if ep.status == "missing"
+                    && ep.season >= i64::from(s_start)
+                    && ep.season <= i64::from(s_end)
+                {
+                    let _ = state
+                        .db
+                        .set_episode_status(
+                            sub.id,
+                            ep.season,
+                            ep.episode,
+                            "downloading",
+                            Some(task.id),
+                        )
+                        .await;
+                }
+            }
+        } else if let Some(s) = parsed_push.season
+            && !parsed_push.episodes.is_empty()
+        {
+            for &ep_num in &parsed_push.episodes {
+                if sub.episodes.iter().any(|e| {
+                    e.season == i64::from(s)
+                        && e.episode == i64::from(ep_num)
+                        && e.status == "missing"
+                }) {
+                    let _ = state
+                        .db
+                        .set_episode_status(
+                            sub.id,
+                            i64::from(s),
+                            i64::from(ep_num),
+                            "downloading",
+                            Some(task.id),
+                        )
+                        .await;
+                }
+            }
+        }
+    }
 
     let _ = state
         .db

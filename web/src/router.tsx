@@ -331,7 +331,12 @@ function AppShell() {
                       const mt: MediaType = sub.media_type === "tv" ? "tv" : "movie";
                       void navigate({
                         to: "/discover",
-                        search: { tab: "tmdb", tmdbId: sub.tmdb_id, mediaType: mt },
+                        search: {
+                          tab: "tmdb",
+                          tmdbId: sub.tmdb_id,
+                          mediaType: mt,
+                          ...(mt === "tv" ? { season: sub.season_number ?? 0 } : {}),
+                        },
                       });
                     }}
                     className="group flex w-full items-center gap-3 px-3.5 py-3 text-left transition hover:bg-kine-surface"
@@ -353,11 +358,13 @@ function AppShell() {
                         <span className="font-editorial truncate text-sm text-kine-ink transition group-hover:text-kine-accent-text">
                           {sub.title}
                         </span>
-                        {sub.year && (
-                          <span className="shrink-0 font-tech text-[10px] text-kine-muted">
-                            {sub.year}
-                          </span>
-                        )}
+                        <span className="shrink-0 font-tech text-[10px] text-kine-muted">
+                          {sub.media_type === "tv"
+                            ? sub.season_number != null
+                              ? `S${String(sub.season_number).padStart(2, "0")}`
+                              : "全季"
+                            : (sub.year ?? "")}
+                        </span>
                       </div>
                       <div className="truncate font-tech text-[10px] text-kine-muted">
                         {sub.original_title && sub.original_title !== sub.title
@@ -468,12 +475,14 @@ const discoverRoute = createRoute({
     q?: string;
     tmdbId?: number;
     mediaType?: MediaType;
+    season?: number;
   } => {
     const out: {
       tab?: DiscoverTab;
       q?: string;
       tmdbId?: number;
       mediaType?: MediaType;
+      season?: number;
     } = {};
     if (search.tab === "tmdb" || search.tab === "rss") out.tab = search.tab;
     if (typeof search.q === "string" && search.q.trim()) out.q = search.q;
@@ -482,16 +491,21 @@ const discoverRoute = createRoute({
     if (search.mediaType === "movie" || search.mediaType === "tv") {
       out.mediaType = search.mediaType;
     }
+    if (search.season !== undefined && search.season !== null && search.season !== "") {
+      const sn = Number(search.season);
+      if (Number.isInteger(sn) && sn >= 0) out.season = sn;
+    }
     return out;
   },
   component: function DiscoverRouteComponent() {
-    const { tab, q, tmdbId, mediaType } = discoverRoute.useSearch();
+    const { tab, q, tmdbId, mediaType, season } = discoverRoute.useSearch();
     return (
       <DiscoverPage
         initialTab={tab}
         initialQuery={q}
         initialTmdbId={tmdbId}
         initialMediaType={mediaType}
+        initialSeason={season}
       />
     );
   },

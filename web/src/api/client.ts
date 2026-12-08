@@ -250,6 +250,7 @@ export interface ParsedMedia {
   year: number | null;
   media_type: MediaType | null;
   season: number | null;
+  season_end?: number | null;
   episodes: number[];
   resolution: string | null;
   source: string | null;

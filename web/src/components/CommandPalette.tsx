@@ -247,7 +247,12 @@ export function CommandPalette({ open, onClose, subscriptions }: CommandPaletteP
                     const mt: MediaType = sub.media_type === "tv" ? "tv" : "movie";
                     void navigate({
                       to: "/discover",
-                      search: { tab: "tmdb", tmdbId: sub.tmdb_id, mediaType: mt },
+                      search: {
+                        tab: "tmdb",
+                        tmdbId: sub.tmdb_id,
+                        mediaType: mt,
+                        ...(mt === "tv" ? { season: sub.season_number ?? 0 } : {}),
+                      },
                     });
                     onClose();
                   }}

@@ -300,10 +300,10 @@ export function DashboardPage() {
                 value={quickQuery}
                 onChange={(e) => setQuickQuery(e.target.value)}
                 placeholder="输入片名快速搜 TMDB 选种..."
-                className="kine-input pl-9"
+                className="kine-input h-9 pl-9"
               />
             </div>
-            <button type="submit" className="kine-btn-primary shrink-0 px-4 py-2">
+            <button type="submit" className="kine-btn-primary h-9 shrink-0 px-4">
               搜片选种
             </button>
           </form>
@@ -417,34 +417,91 @@ export function DashboardPage() {
               </div>
               <div className="space-y-4 p-5">
                 {tvSubs.map((sub) => {
-                  const done = sub.episodes.filter(
+                  const bySeason = new Map<number, typeof sub.episodes>();
+                  for (const ep of sub.episodes) {
+                    const list = bySeason.get(ep.season);
+                    if (list) list.push(ep);
+                    else bySeason.set(ep.season, [ep]);
+                  }
+                  const seasons = Array.from(bySeason.entries()).sort(([a], [b]) => a - b);
+                  const totalDone = sub.episodes.filter(
                     (e) => e.status === "in_emby" || e.status === "organized",
                   ).length;
                   return (
-                    <div key={sub.id} className="space-y-2">
+                    <div key={sub.id} className="space-y-2.5">
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className="font-editorial truncate text-sm text-kine-ink">
+                        <Link
+                          to="/discover"
+                          search={{
+                            tab: "tmdb",
+                            tmdbId: sub.tmdb_id,
+                            mediaType: "tv",
+                            season: sub.season_number ?? 0,
+                          }}
+                          className="font-editorial truncate text-sm text-kine-ink transition hover:text-kine-accent-text"
+                        >
                           {sub.title}
-                          {sub.season_number != null && (
-                            <span className="ml-2 font-tech text-[10px] text-kine-muted">
-                              S{String(sub.season_number).padStart(2, "0")}
-                            </span>
-                          )}
-                        </span>
+                          <span className="ml-2 font-tech text-[10px] text-kine-muted">
+                            {sub.season_number != null
+                              ? `S${String(sub.season_number).padStart(2, "0")}`
+                              : `全季 · ${seasons.length} 季`}
+                          </span>
+                        </Link>
                         <span className="shrink-0 font-tech text-[10px] text-kine-secondary">
-                          {done}/{sub.episodes.length}
+                          {totalDone}/{sub.episodes.length}
                         </span>
                       </div>
-                      <div className="grid grid-cols-6 gap-1 sm:grid-cols-12">
-                        {sub.episodes.slice(0, 24).map((ep) => {
-                          const meta = episodeStatusMeta(ep.status);
+
+                      <div className="space-y-2">
+                        {seasons.map(([seasonNum, eps]) => {
+                          const sDone = eps.filter(
+                            (e) => e.status === "in_emby" || e.status === "organized",
+                          ).length;
+                          const shown = eps.slice(0, 24);
+                          const overflow = eps.length - shown.length;
                           return (
-                            <div
-                              key={ep.id}
-                              title={`${formatEpisodeCode(ep.season, ep.episode)} · ${meta.label}`}
-                              className={`rounded-[2px] border py-1 text-center font-tech text-[10px] ${meta.padClass}`}
-                            >
-                              {String(ep.episode).padStart(2, "0")}
+                            <div key={seasonNum} className="space-y-1">
+                              {seasons.length > 1 && (
+                                <div className="flex items-center justify-between font-tech text-[10px] text-kine-muted">
+                                  <Link
+                                    to="/discover"
+                                    search={{
+                                      tab: "tmdb",
+                                      tmdbId: sub.tmdb_id,
+                                      mediaType: "tv",
+                                      season: seasonNum,
+                                    }}
+                                    className="text-kine-accent-text hover:underline"
+                                  >
+                                    S{String(seasonNum).padStart(2, "0")}
+                                  </Link>
+                                  <span>
+                                    {sDone}/{eps.length}
+                                  </span>
+                                </div>
+                              )}
+                              <div className="grid grid-cols-6 gap-1 sm:grid-cols-12">
+                                {shown.map((ep) => {
+                                  const meta = episodeStatusMeta(ep.status);
+                                  return (
+                                    <div
+                                      key={ep.id}
+                                      title={`${formatEpisodeCode(ep.season, ep.episode)} · ${meta.label}`}
+                                      className={`rounded-[2px] border py-1 text-center font-tech text-[10px] ${meta.padClass}`}
+                                    >
+                                      {String(ep.episode).padStart(2, "0")}
+                                    </div>
+                                  );
+                                })}
+                                {overflow > 0 && (
+                                  <div
+                                    title={`该季还有 ${overflow} 集，前往订阅页查看全部`}
+                                    className="rounded-[2px] border border-kine-line/12 py-1 text-center font-tech text-[10px] text-kine-muted"
+                                  >
+                                    +{overflow}
+                                  </div>
+                                )}
+                              </div>
                             </div>
                           );
                         })}

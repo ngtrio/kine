@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowUpDown,
+  BookmarkCheck,
   BookmarkPlus,
   Check,
   ChevronDown,
@@ -35,6 +36,7 @@ import {
   type MediaType,
   type RssTorrentRow,
   type ScoredTorrent,
+  type SubscriptionWithEpisodes,
   type TmdbSearchResult,
 } from "../api/client";
 import { Badge } from "../components/Badge";
@@ -53,12 +55,37 @@ const rssColumnHelper = createColumnHelper<RssTorrentRow>();
 
 export type DiscoverTab = "tmdb" | "rss";
 type TmdbFilterType = "all" | "movie" | "tv";
+type TvPackFilter = "all" | "pack" | "episode";
 
 interface DiscoverPageProps {
   initialTab?: DiscoverTab;
   initialQuery?: string;
   initialTmdbId?: number;
   initialMediaType?: MediaType;
+  initialSeason?: number;
+}
+
+function torrentMatchesSeason(parsed: ScoredTorrent["parsed"], season: number): boolean {
+  if (parsed.season == null) return false;
+  const end = parsed.season_end != null && parsed.season_end >= parsed.season ? parsed.season_end : parsed.season;
+  return season >= parsed.season && season <= end;
+}
+
+function formatSeasonBadge(parsed: ScoredTorrent["parsed"]): string | null {
+  if (parsed.season == null) return null;
+  const s = `S${String(parsed.season).padStart(2, "0")}`;
+  if (parsed.episodes.length > 0) {
+    const e1 = String(parsed.episodes[0]).padStart(2, "0");
+    if (parsed.episodes.length > 1) {
+      const e2 = String(parsed.episodes[parsed.episodes.length - 1]).padStart(2, "0");
+      return `${s}E${e1}-E${e2}`;
+    }
+    return `${s}E${e1}`;
+  }
+  if (parsed.season_end != null && parsed.season_end > parsed.season) {
+    return `${s}-S${String(parsed.season_end).padStart(2, "0")} 合集`;
+  }
+  return `${s} 全季`;
 }
 
 function dimensionLabel(dim: string): string {
@@ -81,6 +108,7 @@ export function DiscoverPage({
   initialQuery,
   initialTmdbId,
   initialMediaType,
+  initialSeason,
 }: DiscoverPageProps = {}) {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<DiscoverTab>(initialTab ?? "tmdb");
@@ -107,7 +135,10 @@ export function DiscoverPage({
         }
       : null,
   );
-  const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
+  const [selectedSeason, setSelectedSeason] = useState<number | null>(() =>
+    initialSeason !== undefined ? (initialSeason > 0 ? initialSeason : null) : null,
+  );
+  const [packFilter, setPackFilter] = useState<TvPackFilter>("all");
 
   // Direct manual search fallback (without TMDB selection)
   const [directKeyword, setDirectKeyword] = useState<string | null>(null);
@@ -157,6 +188,10 @@ export function DiscoverPage({
     setActiveTab("tmdb");
     setDirectKeyword(null);
     setExpandedRowIds({});
+    setPackFilter("all");
+    if (initialSeason !== undefined) {
+      setSelectedSeason(initialSeason > 0 ? initialSeason : null);
+    }
     setSelectedItem({
       tmdb_id: initialTmdbId,
       media_type: initialMediaType ?? "movie",
@@ -167,7 +202,7 @@ export function DiscoverPage({
       poster_path: null,
       vote_average: 0,
     });
-  }, [initialTmdbId, initialMediaType]);
+  }, [initialTmdbId, initialMediaType, initialSeason]);
 
   const { data: profiles = [] } = useQuery({
     queryKey: ["scoring-profiles"],
@@ -177,6 +212,11 @@ export function DiscoverPage({
   const { data: downloaders = [] } = useQuery({
     queryKey: ["downloaders"],
     queryFn: api.listDownloaders,
+  });
+
+  const { data: subscriptions = [] } = useQuery({
+    queryKey: ["subscriptions"],
+    queryFn: api.listSubscriptions,
   });
 
   useEffect(() => {
@@ -209,18 +249,39 @@ export function DiscoverPage({
     enabled: selectedItem != null,
   });
 
-  // Auto-select latest regular season when TV detail loads
+  // Auto-select season when TV detail loads (respecting URL deep-link or existing subscriptions)
   useEffect(() => {
     const detail = tmdbDetailQuery.data;
     if (!detail) return;
+    setPackFilter("all");
     if (detail.media_type === "tv" && detail.seasons.length > 0) {
+      if (initialSeason !== undefined && initialTmdbId === detail.tmdb_id) {
+        setSelectedSeason(initialSeason > 0 ? initialSeason : null);
+        return;
+      }
+      const existingTvSubs = subscriptions.filter(
+        (s) => s.tmdb_id === detail.tmdb_id && s.media_type === "tv",
+      );
+      if (existingTvSubs.some((s) => s.season_number == null)) {
+        setSelectedSeason(null);
+        return;
+      }
+      const existingSeasons = existingTvSubs
+        .map((s) => s.season_number)
+        .filter((n): n is number => n != null)
+        .sort((a, b) => b - a);
+      if (existingSeasons.length > 0) {
+        setSelectedSeason(existingSeasons[0]);
+        return;
+      }
       const regular = detail.seasons.filter((s) => s.season_number > 0);
       const latest = regular.length > 0 ? regular[regular.length - 1] : detail.seasons[0];
       setSelectedSeason(latest.season_number);
     } else {
       setSelectedSeason(null);
     }
-  }, [tmdbDetailQuery.data]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tmdbDetailQuery.data?.tmdb_id, tmdbDetailQuery.data?.media_type, initialTmdbId, initialSeason]);
 
   // Multi-site Torrent Search mutation
   const searchTorrentsMutation = useMutation({
@@ -310,6 +371,7 @@ export function DiscoverPage({
         text: `已推送至 Transmission：「${task.title}」（状态：${task.status}）`,
       });
       await queryClient.invalidateQueries({ queryKey: ["downloads"] });
+      await queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
       await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
     onError: (err) => {
@@ -339,13 +401,44 @@ export function DiscoverPage({
     onSuccess: async (sub) => {
       setActionBanner({
         ok: true,
-        text: `已添加订阅：「${sub.title}」${sub.season_number != null ? `（第 ${sub.season_number} 季）` : ""}`,
+        text: `已添加订阅：「${sub.title}」${sub.season_number != null ? `（第 ${sub.season_number} 季）` : sub.media_type === "tv" ? "（整剧全季）" : ""}`,
       });
       await queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
       await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
     onError: (err) => {
       setActionBanner({ ok: false, text: extractErrorMessage(err, "添加订阅失败") });
+    },
+  });
+
+  const unsubscribeMutation = useMutation({
+    mutationFn: (sub: SubscriptionWithEpisodes) => api.deleteSubscription(sub.id).then(() => sub),
+    onSuccess: async (sub) => {
+      setActionBanner({
+        ok: true,
+        text: `已取消订阅：「${sub.title}」${sub.season_number != null ? `（第 ${sub.season_number} 季）` : sub.media_type === "tv" ? "（整剧全季）" : ""}`,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
+      await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    },
+    onError: (err) => {
+      setActionBanner({ ok: false, text: extractErrorMessage(err, "取消订阅失败") });
+    },
+  });
+
+  const switchToWholeSeriesMutation = useMutation({
+    mutationFn: (sub: SubscriptionWithEpisodes) =>
+      api.updateSubscription(sub.id, { season_number: null }),
+    onSuccess: async (sub) => {
+      setActionBanner({
+        ok: true,
+        text: `已将「${sub.title}」切换为整剧（全季）订阅`,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
+      await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    },
+    onError: (err) => {
+      setActionBanner({ ok: false, text: extractErrorMessage(err, "切换订阅范围失败") });
     },
   });
 
@@ -356,36 +449,99 @@ export function DiscoverPage({
     enabled: activeTab === "rss",
   });
 
+  const currentMediaType: MediaType | null = selectedItem
+    ? (detail?.media_type ?? selectedItem.media_type) === "tv"
+      ? "tv"
+      : "movie"
+    : null;
+  const currentTmdbId = detail?.tmdb_id ?? selectedItem?.tmdb_id ?? null;
+  const isTvSelection = currentMediaType === "tv";
+
+  const itemSubscriptions = useMemo(() => {
+    if (!currentTmdbId || !currentMediaType) return [];
+    return subscriptions.filter(
+      (s) => s.tmdb_id === currentTmdbId && s.media_type === currentMediaType,
+    );
+  }, [subscriptions, currentTmdbId, currentMediaType]);
+
+  const wholeSeriesSub = useMemo(
+    () => (isTvSelection ? (itemSubscriptions.find((s) => s.season_number == null) ?? null) : null),
+    [isTvSelection, itemSubscriptions],
+  );
+
+  const exactSub = useMemo(() => {
+    if (currentMediaType === "movie") return itemSubscriptions[0] ?? null;
+    if (isTvSelection) {
+      return itemSubscriptions.find((s) => s.season_number === selectedSeason) ?? null;
+    }
+    return null;
+  }, [currentMediaType, isTvSelection, itemSubscriptions, selectedSeason]);
+
+  const singleSeasonSubs = useMemo(
+    () => (isTvSelection ? itemSubscriptions.filter((s) => s.season_number != null) : []),
+    [isTvSelection, itemSubscriptions],
+  );
+
   const rawScoredResults = searchTorrentsMutation.data?.results ?? [];
   const siteErrors = searchTorrentsMutation.data?.site_errors ?? [];
 
+  const seasonResultCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    if (!isTvSelection) return counts;
+    for (const r of rawScoredResults) {
+      if (r.parsed.season == null) continue;
+      const start = r.parsed.season;
+      const end = r.parsed.season_end != null && r.parsed.season_end >= start ? r.parsed.season_end : start;
+      for (let s = start; s <= end; s++) {
+        counts.set(s, (counts.get(s) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [rawScoredResults, isTvSelection]);
+
+  const scopedResults = useMemo(() => {
+    if (!isTvSelection) return rawScoredResults;
+    return rawScoredResults.filter((r) => {
+      if (selectedSeason != null && !torrentMatchesSeason(r.parsed, selectedSeason)) {
+        return false;
+      }
+      if (packFilter === "pack") {
+        return r.parsed.season != null && r.parsed.episodes.length === 0;
+      }
+      if (packFilter === "episode") {
+        return r.parsed.episodes.length > 0;
+      }
+      return true;
+    });
+  }, [rawScoredResults, isTvSelection, selectedSeason, packFilter]);
+
   const passedCount = useMemo(
-    () => rawScoredResults.filter((r) => r.passed).length,
-    [rawScoredResults],
+    () => scopedResults.filter((r) => r.passed).length,
+    [scopedResults],
   );
-  const rejectedCount = rawScoredResults.length - passedCount;
+  const rejectedCount = scopedResults.length - passedCount;
 
   const visibleResults = useMemo(() => {
-    if (showRejected) return rawScoredResults;
-    return rawScoredResults.filter((r) => r.passed);
-  }, [rawScoredResults, showRejected]);
+    if (showRejected) return scopedResults;
+    return scopedResults.filter((r) => r.passed);
+  }, [scopedResults, showRejected]);
 
   const topScoreKey = useMemo(() => {
     let best: ScoredTorrent | null = null;
-    for (const r of rawScoredResults) {
+    for (const r of scopedResults) {
       if (!r.passed) continue;
       if (!best || r.total_score > best.total_score) best = r;
     }
     return best ? `${best.item.site_id}:${best.item.site_torrent_id}` : null;
-  }, [rawScoredResults]);
+  }, [scopedResults]);
 
   const maxScoreCeiling = useMemo(() => {
     let max = 100;
-    for (const r of rawScoredResults) {
+    for (const r of scopedResults) {
       if (r.total_score > max) max = r.total_score;
     }
     return max;
-  }, [rawScoredResults]);
+  }, [scopedResults]);
 
   const toggleExpand = (key: string) => {
     setExpandedRowIds((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -538,15 +694,9 @@ export function DiscoverPage({
                   </span>
                 )}
 
-                {parsed.season != null && (
+                {formatSeasonBadge(parsed) && (
                   <Badge className="bg-kine-surface-2 text-kine-body ring-kine-line/15 font-tech">
-                    {parsed.episodes.length > 0
-                      ? `S${String(parsed.season).padStart(2, "0")}E${String(parsed.episodes[0]).padStart(2, "0")}${
-                          parsed.episodes.length > 1
-                            ? `-E${String(parsed.episodes[parsed.episodes.length - 1]).padStart(2, "0")}`
-                            : ""
-                        }`
-                      : `S${String(parsed.season).padStart(2, "0")} 全季`}
+                    {formatSeasonBadge(parsed)}
                   </Badge>
                 )}
 
@@ -878,11 +1028,11 @@ export function DiscoverPage({
                 value={queryInput}
                 onChange={(e) => setQueryInput(e.target.value)}
                 placeholder="输入影片中文名、原名或年份，例如：沙丘、Dune、繁花..."
-                className="kine-input pl-9"
+                className="kine-input h-9 pl-9"
               />
             </div>
 
-            <div className="inline-flex rounded border border-kine-line/14 bg-kine-bg p-0.5 text-xs">
+            <div className="inline-flex h-9 items-center rounded border border-kine-line/14 bg-kine-bg p-0.5 text-xs">
               {(
                 [
                   { id: "all", label: "全部" },
@@ -894,7 +1044,7 @@ export function DiscoverPage({
                   key={opt.id}
                   type="button"
                   onClick={() => setMediaFilter(opt.id)}
-                  className={`rounded-[2px] px-3 py-1 font-medium transition ${
+                  className={`h-full rounded-[2px] px-3 font-medium transition ${
                     mediaFilter === opt.id
                       ? "bg-kine-accent/18 text-kine-accent-text"
                       : "text-kine-muted hover:text-kine-body"
@@ -905,7 +1055,7 @@ export function DiscoverPage({
               ))}
             </div>
 
-            <button type="submit" className="kine-btn-primary px-4 py-2">
+            <button type="submit" className="kine-btn-primary h-9 px-4">
               <Search className="h-3.5 w-3.5" />
               搜 TMDB
             </button>
@@ -920,7 +1070,7 @@ export function DiscoverPage({
                 setDirectKeyword(q);
               }}
               title="跳过 TMDB 直接按关键字聚合搜索已启用 PT 站点"
-              className="kine-btn-ghost py-2"
+              className="kine-btn-ghost h-9 px-3.5"
             >
               <Flame className="h-3.5 w-3.5 text-kine-accent" />
               直搜 PT 站
@@ -1060,28 +1210,105 @@ export function DiscoverPage({
                               }
                               className="kine-select"
                             >
-                              <option value="">整剧（全季）</option>
-                              {detail.seasons.map((s) => (
-                                <option key={s.season_number} value={s.season_number}>
-                                  {s.name}（S{String(s.season_number).padStart(2, "0")} ·{" "}
-                                  {s.episode_count} 集）
-                                </option>
-                              ))}
+                              <option value="">
+                                整剧（全季）
+                                {rawScoredResults.length > 0 ? ` · ${rawScoredResults.length} 种` : ""}
+                                {wholeSeriesSub ? " · 已订阅" : ""}
+                              </option>
+                              {detail.seasons.map((s) => {
+                                const seasonCount = seasonResultCounts.get(s.season_number);
+                                const isSeasonSubbed =
+                                  wholeSeriesSub != null ||
+                                  itemSubscriptions.some((sub) => sub.season_number === s.season_number);
+                                return (
+                                  <option key={s.season_number} value={s.season_number}>
+                                    {s.name}（S{String(s.season_number).padStart(2, "0")} ·{" "}
+                                    {s.episode_count} 集
+                                    {rawScoredResults.length > 0 ? ` · ${seasonCount ?? 0} 种` : ""}
+                                    {isSeasonSubbed ? " · 已订阅" : ""}）
+                                  </option>
+                                );
+                              })}
                             </select>
                           )}
 
-                          <button
-                            type="button"
-                            disabled={subscribeMutation.isPending}
-                            onClick={() => {
-                              setActionBanner(null);
-                              subscribeMutation.mutate();
-                            }}
-                            className="kine-btn-primary py-1.5"
-                          >
-                            <BookmarkPlus className="h-3.5 w-3.5" />
-                            {subscribeMutation.isPending ? "订阅中..." : "加入追更订阅"}
-                          </button>
+                          {exactSub ? (
+                            <button
+                              type="button"
+                              disabled={unsubscribeMutation.isPending}
+                              onClick={() => {
+                                setActionBanner(null);
+                                unsubscribeMutation.mutate(exactSub);
+                              }}
+                              className="kine-btn-ghost border-kine-sage/45 bg-kine-sage/10 py-1.5 text-kine-sage-text hover:border-kine-crimson/60 hover:bg-kine-crimson/12 hover:text-kine-crimson-text"
+                            >
+                              <BookmarkCheck className="h-3.5 w-3.5" />
+                              {unsubscribeMutation.isPending
+                                ? "取消中..."
+                                : isTvSelection
+                                  ? selectedSeason != null
+                                    ? `取消 S${String(selectedSeason).padStart(2, "0")} 订阅`
+                                    : "取消全季订阅"
+                                  : "取消订阅"}
+                            </button>
+                          ) : wholeSeriesSub ? (
+                            <button
+                              type="button"
+                              disabled={unsubscribeMutation.isPending}
+                              onClick={() => {
+                                setActionBanner(null);
+                                unsubscribeMutation.mutate(wholeSeriesSub);
+                              }}
+                              title="当前已订阅整剧（全季），点击可取消整剧订阅"
+                              className="kine-btn-ghost border-kine-sage/45 bg-kine-sage/10 py-1.5 text-kine-sage-text hover:border-kine-crimson/60 hover:bg-kine-crimson/12 hover:text-kine-crimson-text"
+                            >
+                              <BookmarkCheck className="h-3.5 w-3.5" />
+                              {unsubscribeMutation.isPending ? "取消中..." : "已整剧订阅 · 取消"}
+                            </button>
+                          ) : isTvSelection && selectedSeason == null && singleSeasonSubs.length === 1 ? (
+                            <button
+                              type="button"
+                              disabled={switchToWholeSeriesMutation.isPending}
+                              onClick={() => {
+                                setActionBanner(null);
+                                switchToWholeSeriesMutation.mutate(singleSeasonSubs[0]);
+                              }}
+                              title={`当前已订阅 S${String(singleSeasonSubs[0].season_number).padStart(2, "0")}，点击切换为整剧（全季）`}
+                              className="kine-btn-primary py-1.5"
+                            >
+                              <BookmarkPlus className="h-3.5 w-3.5" />
+                              {switchToWholeSeriesMutation.isPending
+                                ? "切换中..."
+                                : "切换为整剧订阅"}
+                            </button>
+                          ) : isTvSelection && selectedSeason == null && singleSeasonSubs.length > 1 ? (
+                            <Badge className="bg-kine-sage/12 px-2.5 py-1.5 text-kine-sage-text ring-kine-sage/35 font-tech">
+                              已分季订阅（
+                              {singleSeasonSubs
+                                .map((s) => `S${String(s.season_number).padStart(2, "0")}`)
+                                .join(" / ")}
+                              ）
+                            </Badge>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={subscribeMutation.isPending}
+                              onClick={() => {
+                                setActionBanner(null);
+                                subscribeMutation.mutate();
+                              }}
+                              className="kine-btn-primary py-1.5"
+                            >
+                              <BookmarkPlus className="h-3.5 w-3.5" />
+                              {subscribeMutation.isPending
+                                ? "订阅中..."
+                                : isTvSelection
+                                  ? selectedSeason != null
+                                    ? `订阅 S${String(selectedSeason).padStart(2, "0")}`
+                                    : "订阅全季"
+                                  : "加入追更订阅"}
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -1132,10 +1359,17 @@ export function DiscoverPage({
               {/* Scored Results Precision Table */}
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-kine-line/10 bg-kine-surface px-5 py-3">
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <span className="font-tech text-[10px] uppercase tracking-[0.2em] text-kine-secondary">
                       多站聚合选种结果
                     </span>
+                    {isTvSelection && (
+                      <Badge className="bg-kine-accent/14 text-kine-accent-text ring-kine-accent/35 font-tech">
+                        {selectedSeason != null
+                          ? `S${String(selectedSeason).padStart(2, "0")}`
+                          : "全季"}
+                      </Badge>
+                    )}
                     <span className="font-tech text-xs text-kine-muted">
                       通过 <strong className="text-kine-sage">{passedCount}</strong>
                       {rejectedCount > 0 && (
@@ -1144,20 +1378,51 @@ export function DiscoverPage({
                           · 淘汰 <strong className="text-kine-crimson-text">{rejectedCount}</strong>
                         </>
                       )}
+                      {isTvSelection && rawScoredResults.length !== scopedResults.length && (
+                        <span className="ml-1.5 text-kine-faint">
+                          （全剧共 {rawScoredResults.length} 条）
+                        </span>
+                      )}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowRejected((v) => !v)}
-                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs transition ${
-                      showRejected
-                        ? "border-kine-crimson/50 bg-kine-crimson/14 text-kine-crimson-text"
-                        : "border-kine-line/14 bg-kine-bg text-kine-secondary hover:border-kine-accent/50 hover:text-kine-ink"
-                    }`}
-                  >
-                    {showRejected ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                    {showRejected ? "隐藏已淘汰" : `显示已淘汰 (${rejectedCount})`}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isTvSelection && (
+                      <div className="inline-flex rounded border border-kine-line/14 bg-kine-bg p-0.5 text-xs">
+                        {(
+                          [
+                            { id: "all", label: "全部" },
+                            { id: "pack", label: "全季包" },
+                            { id: "episode", label: "单集" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setPackFilter(opt.id)}
+                            className={`rounded-[2px] px-2.5 py-0.5 font-medium transition ${
+                              packFilter === opt.id
+                                ? "bg-kine-accent/18 text-kine-accent-text"
+                                : "text-kine-muted hover:text-kine-body"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowRejected((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs transition ${
+                        showRejected
+                          ? "border-kine-crimson/50 bg-kine-crimson/14 text-kine-crimson-text"
+                          : "border-kine-line/14 bg-kine-bg text-kine-secondary hover:border-kine-accent/50 hover:text-kine-ink"
+                      }`}
+                    >
+                      {showRejected ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                      {showRejected ? "隐藏已淘汰" : `显示已淘汰 (${rejectedCount})`}
+                    </button>
+                  </div>
                 </div>
 
                 {searchTorrentsMutation.isPending ? (
@@ -1200,9 +1465,34 @@ export function DiscoverPage({
                         {scoredTable.getRowModel().rows.length === 0 ? (
                           <tr>
                             <td colSpan={5} className="px-5 py-12 text-center text-xs text-kine-muted">
-                              {rawScoredResults.length > 0
-                                ? `全部 ${rawScoredResults.length} 条种子被当前硬过滤规则淘汰，可点击右上角「显示已淘汰」查看原因`
-                                : "暂未在已启用站点中找到匹配种子，请确认已配置并启用 PT 站点"}
+                              {scopedResults.length > 0 ? (
+                                `当前筛选下全部 ${scopedResults.length} 条种子被硬过滤规则淘汰，可点击右上角「显示已淘汰」查看原因`
+                              ) : rawScoredResults.length > 0 && isTvSelection ? (
+                                <div className="space-y-2.5">
+                                  <div>
+                                    当前筛选（
+                                    {selectedSeason != null
+                                      ? `S${String(selectedSeason).padStart(2, "0")}`
+                                      : "全季"}
+                                    {packFilter !== "all"
+                                      ? ` · ${packFilter === "pack" ? "全季包" : "单集"}`
+                                      : ""}
+                                    ）暂无匹配种子，全剧共有 {rawScoredResults.length} 条候选
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedSeason(null);
+                                      setPackFilter("all");
+                                    }}
+                                    className="kine-btn-ghost py-1"
+                                  >
+                                    查看全剧全部候选
+                                  </button>
+                                </div>
+                              ) : (
+                                "暂未在已启用站点中找到匹配种子，请确认已配置并启用 PT 站点"
+                              )}
                             </td>
                           </tr>
                         ) : (
@@ -1399,10 +1689,10 @@ export function DiscoverPage({
                 value={rssInput}
                 onChange={(e) => setRssInput(e.target.value)}
                 placeholder="零风控查询本地 SQLite FTS5 RSS 缓存（留空显示最新入库 50 条）..."
-                className="kine-input pl-9"
+                className="kine-input h-9 pl-9"
               />
             </div>
-            <button type="submit" className="kine-btn-primary px-4 py-2">
+            <button type="submit" className="kine-btn-primary h-9 px-4">
               <Rss className="h-3.5 w-3.5" />
               检索本地 RSS
             </button>

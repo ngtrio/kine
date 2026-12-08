@@ -58,6 +58,9 @@ pub struct ParsedMedia {
     pub year: Option<u16>,
     pub media_type: Option<MediaType>,
     pub season: Option<u32>,
+    /// Optional inclusive end season for multi-season packs (e.g. `S01-S03` -> `season=1, season_end=Some(3)`).
+    #[serde(default)]
+    pub season_end: Option<u32>,
     pub episodes: Vec<u32>,
     pub resolution: Option<String>,
     pub source: Option<String>,
@@ -66,6 +69,20 @@ pub struct ParsedMedia {
     pub audio: Option<String>,
     pub release_group: Option<String>,
     pub has_chinese_sub: bool,
+}
+
+impl ParsedMedia {
+    /// Returns the inclusive season range `(start, end)` when `season` is known.
+    pub fn season_range(&self) -> Option<(u32, u32)> {
+        let start = self.season?;
+        let end = self.season_end.unwrap_or(start).max(start);
+        Some((start, end))
+    }
+
+    /// Returns true if this torrent spans multiple seasons (e.g. `S01-S03`).
+    pub fn is_multi_season(&self) -> bool {
+        self.season_range().is_some_and(|(start, end)| end > start)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

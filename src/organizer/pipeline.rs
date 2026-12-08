@@ -11,7 +11,7 @@ use crate::organizer::emby::EmbyClient;
 use crate::organizer::hardlink::{hardlink_media_file, is_video_file, scan_video_files};
 use crate::organizer::template::{TemplateContext, render_movie_path, render_tv_path};
 use crate::organizer::tmdb::{TmdbClient, TmdbSearchItem};
-use crate::parser::{parse_title, title_similarity};
+use crate::parser::{extract_season_from_folder, parse_title, title_similarity};
 
 const IGNORED_PATH_SEGMENTS: &[&str] = &[
     "sample",
@@ -122,7 +122,8 @@ pub async fn organize_download_task(
             .and_then(|n| n.to_str())
             .unwrap_or(&task.title);
         let file_parsed = parse_title(file_name);
-        let merged = merge_parsed(&file_parsed, &task_parsed, is_single_video);
+        let folder_season = extract_parent_folder_season(&video_path, Path::new(&task.save_path));
+        let merged = merge_parsed(&file_parsed, &task_parsed, is_single_video, folder_season);
 
         let resolved = match known_meta.clone() {
             Some(meta) => Ok(meta),
@@ -291,21 +292,22 @@ pub async fn organize_download_task(
         .update_download_task_status(task.id, final_status, task_err, true)
         .await?;
 
-    // If a movie subscription just finished organizing, mark the subscription completed
-    if final_status == "organized"
-        && let Some(sub_id) = task.subscription_id
-        && task.media_type.as_deref() == Some("movie")
-    {
-        let _ = state
-            .db
-            .update_subscription(
-                sub_id,
-                &UpdateSubscriptionPatch {
-                    status: Some("completed".to_string()),
-                    ..Default::default()
-                },
-            )
-            .await;
+    // If a movie or single-season TV subscription just finished organizing, mark it completed
+    if let Some(sub_id) = task.subscription_id {
+        if final_status == "organized" && task.media_type.as_deref() == Some("movie") {
+            let _ = state
+                .db
+                .update_subscription(
+                    sub_id,
+                    &UpdateSubscriptionPatch {
+                        status: Some("completed".to_string()),
+                        ..Default::default()
+                    },
+                )
+                .await;
+        } else if summary.linked > 0 && task.media_type.as_deref() == Some("tv") {
+            let _ = state.db.maybe_complete_season_subscription(sub_id).await;
+        }
     }
 
     // Trigger targeted Emby partial library refresh for each newly populated folder
@@ -449,6 +451,7 @@ pub async fn resolve_manual_transfer(
                     .db
                     .set_episode_status(sub_id, i64::from(s), i64::from(e), "organized", Some(task_id))
                     .await;
+                let _ = state.db.maybe_complete_season_subscription(sub_id).await;
             } else if media_type == MediaType::Movie {
                 let _ = state
                     .db
@@ -798,10 +801,32 @@ async fn refresh_emby_dirs(
     }
 }
 
+/// Inspect up to 2 ancestor folder names below `stop_dir` for an unambiguous single season
+/// directory like `Season 02`, `S02`, or `第2季`.
+fn extract_parent_folder_season(video_path: &Path, stop_dir: &Path) -> Option<u32> {
+    let mut cur = video_path.parent()?;
+    for _ in 0..2 {
+        if cur == stop_dir {
+            break;
+        }
+        if let Some(name) = cur.file_name().and_then(|n| n.to_str())
+            && let Some(season) = extract_season_from_folder(name)
+        {
+            return Some(season);
+        }
+        cur = match cur.parent() {
+            Some(p) => p,
+            None => break,
+        };
+    }
+    None
+}
+
 fn merge_parsed(
     file: &ParsedMedia,
     task: &ParsedMedia,
     allow_task_episodes: bool,
+    folder_season: Option<u32>,
 ) -> ParsedMedia {
     let title = if file.title.trim().is_empty() {
         task.title.clone()
@@ -812,7 +837,12 @@ fn merge_parsed(
         .original_title
         .clone()
         .or_else(|| task.original_title.clone());
-    let season = file.season.or(task.season);
+    let single_task_season = if task.is_multi_season() {
+        None
+    } else {
+        task.season
+    };
+    let season = file.season.or(folder_season).or(single_task_season);
     let episodes = if !file.episodes.is_empty() {
         file.episodes.clone()
     } else if allow_task_episodes {
@@ -832,6 +862,7 @@ fn merge_parsed(
         year: file.year.or(task.year),
         media_type,
         season,
+        season_end: None,
         episodes,
         resolution: file.resolution.clone().or_else(|| task.resolution.clone()),
         source: file.source.clone().or_else(|| task.source.clone()),
@@ -895,7 +926,7 @@ mod tests {
         assert!(unnumbered_file.episodes.is_empty());
 
         // Multi-file pack: must NOT inherit [1..=6] so unnumbered file goes to manual_pending
-        let merged_multi = merge_parsed(&unnumbered_file, &task_parsed, false);
+        let merged_multi = merge_parsed(&unnumbered_file, &task_parsed, false, None);
         assert!(merged_multi.episodes.is_empty());
         assert_eq!(merged_multi.season, Some(1));
         assert_eq!(merged_multi.resolution.as_deref(), Some("2160p"));
@@ -903,8 +934,28 @@ mod tests {
         // Single-file torrent: may inherit task episodes cleanly
         let single_task = parse_title("Breaking.Bad.S01E03.2160p.WEB-DL-OurTV");
         let generic_file = parse_title("video.mkv");
-        let merged_single = merge_parsed(&generic_file, &single_task, true);
+        let merged_single = merge_parsed(&generic_file, &single_task, true, None);
         assert_eq!(merged_single.episodes, vec![3]);
         assert_eq!(merged_single.season, Some(1));
+
+        // Multi-season pack (`S01-S02`) with `Season 02/EP05.mkv`: must take S02 from folder,
+        // and must NOT wrongly fall back to S01 when folder has no season marker.
+        let multi_season_task = parse_title("Severance.S01-S02.2160p.WEB-DL-OurTV");
+        assert!(multi_season_task.is_multi_season());
+        let ep_only_file = parse_title("EP05.2160p.mkv");
+        let stop = Path::new("/data/downloads");
+        let nested_path =
+            Path::new("/data/downloads/Severance.S01-S02.2160p.WEB-DL-OurTV/Season 02/EP05.2160p.mkv");
+        let folder_s = extract_parent_folder_season(nested_path, stop);
+        assert_eq!(folder_s, Some(2));
+        let merged_nested = merge_parsed(&ep_only_file, &multi_season_task, false, folder_s);
+        assert_eq!(merged_nested.season, Some(2));
+        assert_eq!(merged_nested.episodes, vec![5]);
+
+        let flat_path =
+            Path::new("/data/downloads/Severance.S01-S02.2160p.WEB-DL-OurTV/EP05.2160p.mkv");
+        assert_eq!(extract_parent_folder_season(flat_path, stop), None);
+        let merged_flat = merge_parsed(&ep_only_file, &multi_season_task, false, None);
+        assert_eq!(merged_flat.season, None);
     }
 }
